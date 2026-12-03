@@ -1,4 +1,4 @@
-package gdl
+package ngdk
 
 import "core:fmt"
 import "core:os"
@@ -7,7 +7,7 @@ import sdl "vendor:sdl3"
 
 // Key identifiers ===============================================================================
 
-// Logical keys, translated from SDL keycodes. UNKNOWN never acquires input state.
+// Logical keys used by the input queries.
 Keycode :: enum {
 	UNKNOWN,
 
@@ -202,11 +202,10 @@ keycode_from_sdl :: proc(keycode: sdl.Keycode) -> Keycode {
 	return .UNKNOWN
 }
 
-
 @(private)
 mouse_button_mask :: proc(button: int) -> u32 {
 	if button < 1 || button > 32 {
-		fmt.eprintfln("gdl mouse query: invalid button %d; expected 1..32 (left=1, right=2, middle=3).", button)
+		fmt.eprintfln("ngdk mouse query: invalid button %d; expected 1..32 (left=1, right=2, middle=3).", button)
 		return 0
 	}
 
@@ -267,7 +266,7 @@ input_handle_event :: proc(event: ^sdl.Event) {
 		if sdl.TextInputActive(SDL_Window) {
 			_, allocation_error := append(&Input.text_buffer, string(event.text.text))
 			if allocation_error != nil {
-				fmt.eprintfln("gdl.update: could not store committed text input (%v).", allocation_error)
+				fmt.eprintfln("ngdk.update: could not store committed text input (%v).", allocation_error)
 				os.exit(1)
 			}
 		}
@@ -279,31 +278,24 @@ input_handle_event :: proc(event: ^sdl.Event) {
 
 //# key_down(key: Keycode) -> bool  
 // True while key is held, as of the last update.
-// Focus loss and keyboard layout changes clear held keys.
 key_down :: proc(key: Keycode) -> bool {
 	return Input.key_down[key]
 }
 
-
 //# key_pressed(key: Keycode) -> bool  
-// True if key was pressed during the last update. Automatic key repeats use key_repeated instead.
-// The result lasts until the next update; checking does not clear it.
+// True if key was pressed during the last update, excluding automatic repeats.
 key_pressed :: proc(key: Keycode) -> bool {
 	return Input.key_pressed[key]
 }
 
-
 //# key_released(key: Keycode) -> bool  
 // True if key was released during the last update.
-// The result lasts until the next update; checking does not clear it.
 key_released :: proc(key: Keycode) -> bool {
 	return Input.key_released[key]
 }
 
-
 //# key_repeated(key: Keycode) -> bool  
-// True if key repeated while held during the last update, excluding the initial press.
-// The result lasts until the next update; checking does not clear it.
+// True if key received an automatic repeat during the last update.
 key_repeated :: proc(key: Keycode) -> bool {
 	return Input.key_repeated[key]
 }
@@ -312,31 +304,25 @@ key_repeated :: proc(key: Keycode) -> bool {
 // Mouse queries =================================================================================
 
 //# mouse_down(button: int) -> bool  
-// True while button is held. Direct SDL event polling can change this between updates.
-// Buttons: 1 left, 2 right, 3 middle; 4 through 32 keep their SDL button numbers.
-// Invalid button numbers print an error and return false.
+// True while button is held.
+// Buttons: 1 left, 2 right, 3 middle.
 mouse_down :: proc(button: int) -> bool {
 	return transmute(u32)sdl.GetMouseState(nil, nil) & mouse_button_mask(button) != 0
 }
 
-
 //# mouse_pressed(button: int) -> bool  
-// True if button was pressed during the last update. Checking does not clear the result.
-// Buttons: 1 left, 2 right, 3 middle; 4 through 32 keep their SDL button numbers.
-// Invalid button numbers print an error and return false.
+// True if button was pressed during the last update.
+// Buttons: 1 left, 2 right, 3 middle.
 mouse_pressed :: proc(button: int) -> bool {
 	return Input.mouse_pressed & mouse_button_mask(button) != 0
 }
 
-
 //# mouse_released(button: int) -> bool  
-// True if button was released during the last update. Checking does not clear the result.
-// Buttons: 1 left, 2 right, 3 middle; 4 through 32 keep their SDL button numbers.
-// Invalid button numbers print an error and return false.
+// True if button was released during the last update.
+// Buttons: 1 left, 2 right, 3 middle.
 mouse_released :: proc(button: int) -> bool {
 	return Input.mouse_released & mouse_button_mask(button) != 0
 }
-
 
 //# mouse_position() -> [2]f32  
 // Return the mouse position relative to the window as {x, y}.
@@ -347,10 +333,8 @@ mouse_position :: proc() -> [2]f32 {
 	return position
 }
 
-
 //# mouse_wheel_delta() -> [2]f32  
-// Return the scroll movement collected during the last update as {horizontal, vertical}.
-// Values can be fractional; checking does not clear them.
+// Return scroll movement from the last update as {horizontal, vertical}.
 mouse_wheel_delta :: proc() -> [2]f32 {
 	return Input.mouse_wheel
 }
@@ -359,28 +343,24 @@ mouse_wheel_delta :: proc() -> [2]f32 {
 // Text input ====================================================================================
 
 //# start_text_input() -> bool  
-// Start collecting entered text as UTF-8 for text_input.
-// Return true on success. Failure prints the reason, also available through get_error.
+// Start collecting UTF-8 text for text_input; returns false on failure.
 start_text_input :: proc() -> bool {
 	if !sdl.StartTextInput(SDL_Window) {
-		fmt.eprintln("gdl.start_text_input: could not enable text input:", sdl.GetError())
+		fmt.eprintln("ngdk.start_text_input: could not enable text input:", sdl.GetError())
 		return false
 	}
 	return true
 }
 
-
 //# stop_text_input()  
-// Stop collecting new text. Text already collected remains available until the next update.
+// Stop collecting text input.
 stop_text_input :: proc() {
 	_ = sdl.StopTextInput(SDL_Window)
 }
 
-
 //# text_input() -> string  
-// Return the UTF-8 text entered during the last update, or an empty string if none was entered.
-// Reading does not clear it.
-// The string is valid until the next update or shutdown; copy it to keep it longer.
+// Return the UTF-8 text collected during the last completed update.
+// Copy the string to keep it beyond the next update.
 text_input :: proc() -> string {
 	return string(Input.text_buffer[:])
 }

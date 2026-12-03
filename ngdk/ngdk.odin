@@ -1,17 +1,18 @@
 // One window and renderer, used on the main thread. Call init before using the package.
 // Update establishes input and timing; the application owns its loop, simulation and drawing.
-package gdl
+package ngdk
 
 import "core:c"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import sdl "vendor:sdl3"
+import ttf "vendor:sdl3/ttf"
 
 
 // Native resources ==============================================================================
 
-// Use these borrowed handles for direct SDL calls. Do not replace or destroy them; shutdown releases them.
+// Borrowed native window and renderer handles for direct SDL calls.
 SDL_Window:   ^sdl.Window
 SDL_Renderer: ^sdl.Renderer
 
@@ -33,8 +34,7 @@ Runtime := struct {
 
 //# get_error() -> string  
 // Return the current error message.
-// Read it immediately after a failure. Later calls, including direct SDL calls, can overwrite the text.
-// Copy the string to keep it. An existing message does not mean the last call failed.
+// Copy the string to retain it across later calls.
 get_error :: proc() -> string {
 	return string(sdl.GetError())
 }
@@ -48,10 +48,8 @@ set_vsync :: proc(enabled: bool) {
 	_ = sdl.SetRenderVSync(SDL_Renderer, 1 if enabled else 0)
 }
 
-
 //# set_default_texture_filter(mode: sdl.ScaleMode)  
-// Set filtering for subsequently created textures; existing textures keep their mode.
-// Accepts .NEAREST, .LINEAR or .PIXELART.
+// Set filtering for subsequently created textures.
 set_default_texture_filter :: proc(mode: sdl.ScaleMode) {
 	_ = sdl.SetDefaultTextureScaleMode(SDL_Renderer, mode)
 }
@@ -59,22 +57,16 @@ set_default_texture_filter :: proc(mode: sdl.ScaleMode) {
 
 // Handlers ======================================================================================
 
-// Register handlers after init. Do not poll events, call update or call shutdown from a handler.
-
 //# set_event_handler(handler: proc(event: ^sdl.Event))  
-// Register a callback for every SDL event received during update.
-// Input and window events are handled before the callback. Event data is valid only for that call.
-// Pass nil to remove the callback. It stays registered until replaced or shutdown.
-// Replacing it takes effect from the next invocation.
+// Register a callback for each SDL event processed by update.
+// Pass nil to remove the callback.
 set_event_handler :: proc(handler: proc(event: ^sdl.Event)) {
 	Runtime.event_handler = handler
 }
 
-
 //# set_quit_handler(handler: proc() -> bool)  
-// Register a callback that decides whether to quit.
-// Called once after event processing when quitting was requested; return true to allow it or false to keep running.
-// Pass nil to accept quit requests automatically. The callback stays registered until replaced or shutdown.
+// Register a callback that returns true to allow quitting or false to cancel.
+// Pass nil to accept quit requests automatically.
 set_quit_handler :: proc(handler: proc() -> bool) {
 	Runtime.quit_handler = handler
 }
@@ -84,16 +76,13 @@ set_quit_handler :: proc(handler: proc() -> bool) {
 
 //# delta_time() -> f32  
 // Return elapsed seconds between update starts.
-// The first update reports zero; elapsed time is not clamped.
 delta_time :: proc() -> f32 {
 	return Runtime.delta_time
 }
 
-
 //# update() -> bool  
 // Update input, window events and frame timing.
-// Return true to continue, or false after a quit request has been accepted.
-// Event callbacks run during processing; the quit callback runs afterwards if quitting was requested.
+// Return true to continue, or false when quitting.
 update :: proc() -> bool {
 	current_update_ns := sdl.GetTicksNS()
 	previous_update_ns, has_previous_update := Runtime.last_update_ns.(u64)
@@ -158,22 +147,20 @@ update :: proc() -> bool {
 // Lifetime ======================================================================================
 
 //# init(title: string, window_size: [2]int, window_flags: sdl.WindowFlags = {})  
-// Open a window and prepare drawing, input and timing. Dimensions must be positive and fit c.int.
-// Starts with no transform, white tint, normal alpha blending, VSync enabled and linear texture filtering.
-// The context.allocator used here must remain usable until shutdown.
-// Failure prints the reason and exits with status 1. Call shutdown before initializing again.
-init :: proc(title: string, window_size: [2]int, window_flags: sdl.WindowFlags = {}) {
-	ensure(SDL_Renderer == nil, "gdl.init: already initialized; call gdl.shutdown first.")
+// Open a window and initialize drawing, text, input and timing.
+// Exit if initialization fails.
+init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl.WindowFlags = {}) {
+	ensure(SDL_Renderer == nil, "ngdk.init: already initialized; call ngdk.shutdown first.")
 
 	title_c, allocation_error := strings.clone_to_cstring(title)
 	if allocation_error != nil {
-		fmt.eprintfln("gdl.init: could not allocate the window title (%v).", allocation_error)
+		fmt.eprintfln("ngdk.init: could not allocate the window title (%v).", allocation_error)
 		os.exit(1)
 	}
 	defer delete(title_c)
 
 	if !sdl.CreateWindowAndRenderer(title_c, c.int(window_size.x), c.int(window_size.y), window_flags, &SDL_Window, &SDL_Renderer) {
-		fmt.eprintln("gdl.init: could not create the window and renderer:", sdl.GetError())
+		fmt.eprintln("ngdk.init: could not create the window and renderer:", sdl.GetError())
 		os.exit(1)
 	}
 
@@ -190,16 +177,56 @@ init :: proc(title: string, window_size: [2]int, window_flags: sdl.WindowFlags =
 
 	Gfx.transform_depth    = 0
 	Gfx.transform_stack[0] = 1
+
+	if !ttf.Init() {
+		fmt.eprintln("ngdk.init: could not initialize font rendering:", sdl.GetError())
+		os.exit(1)
+	}
+
+	Text = {}
+	Text.alignment = .LEFT
+
+	Text.fonts         = make(type_of(Text.fonts))
+	Text.vertices      = make(type_of(Text.vertices))
+	Text.quad_textures = make(type_of(Text.quad_textures))
+	Text.indices       = make(type_of(Text.indices))
+
+	default_font_bytes :: #load("assets/EnterCommand.ttf")
+	font_stream := sdl.IOFromConstMem(raw_data(default_font_bytes), len(default_font_bytes))
+	if font_stream == nil {
+		fmt.eprintln("ngdk.init: could not open the built-in font data:", sdl.GetError())
+		os.exit(1)
+	}
+	font_handle := ttf.OpenFontIO(font_stream, true, 16)
+	if font_handle == nil {
+		fmt.eprintln("ngdk.init: could not open the built-in font:", sdl.GetError())
+		os.exit(1)
+	}
+	// TODO: decide if i care about setting default font filter
+	Text.default_font = font_create(font_handle)
+	if Text.default_font == nil {
+		fmt.eprintln("ngdk.init: could not prepare the built-in font:", sdl.GetError())
+		os.exit(1)
+	}
+	Text.font = Text.default_font
 }
 
-
 //# shutdown()  
-// Close the window, free remaining textures and shut down SDL.
-// Finish other SDL work first. Calling while inactive does nothing.
+// Close the window, release owned resources and shut down SDL.
 shutdown :: proc() {
 	if SDL_Renderer == nil {
 		return
 	}
+
+	for font in Text.fonts {
+		font_release(font)
+	}
+	delete(Text.fonts)
+	delete(Text.vertices)
+	delete(Text.quad_textures)
+	delete(Text.indices)
+	Text = {}
+	ttf.Quit()
 
 	delete(Input.text_buffer)
 	Input.text_buffer = {}
