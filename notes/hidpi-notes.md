@@ -20,7 +20,7 @@ Aim for automatic HiDPI support without platform-specific application code.
 - Prefer display scale for DPI-aware content sizing across platforms, rather than pixel density alone.
 - Preserve application control over physical-pixel rendering and fixed logical presentation.
 - Existing coordinate-conversion procedures already delegate SDL coordinate mapping to SDL.
-- For the future glyph cache, separate nominal font size from rasterization resolution. Rasterize at higher resolution and compensate in glyph placement and metrics. Changing rasterization size requires refreshing or selecting the appropriate cached glyphs.
+- Investigate separating nominal font size from rasterization resolution in the existing glyph cache. Rasterize at higher resolution and compensate in glyph placement and metrics. Changing rasterization size requires refreshing or selecting the appropriate cached glyphs.
 
 The default coordinate policy is not yet settled. Review Connor's Newt fork and test on Retina hardware before finalizing behaviour.
 
