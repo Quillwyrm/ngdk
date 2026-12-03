@@ -124,10 +124,10 @@ update :: proc() -> bool {
 		}
 
 		if event.type >= .WINDOW_FIRST && event.type <= .WINDOW_LAST {
-			window_handle_event(&event.window)
+			window_handle_event(event.window)
 		}
 
-		input_handle_event(&event)
+		input_handle_event(event)
 		if Runtime.event_handler != nil {
 			Runtime.event_handler(&event)
 		}

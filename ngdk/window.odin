@@ -27,7 +27,7 @@ Window := struct {
 // Event processing =============================================================================
 
 @(private)
-window_handle_event :: proc(event: ^sdl.WindowEvent) {
+window_handle_event :: proc(event: sdl.WindowEvent) {
 	if event.windowID != sdl.GetWindowID(SDL_Window) {
 		return
 	}

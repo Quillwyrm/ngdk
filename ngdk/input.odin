@@ -223,7 +223,7 @@ mouse_button_mask :: proc(button: int) -> u32 {
 // Event processing ==============================================================================
 
 @(private)
-input_handle_event :: proc(event: ^sdl.Event) {
+input_handle_event :: proc(event: sdl.Event) {
 	#partial switch event.type {
 	case .KEY_DOWN:
 		key := keycode_from_sdl(event.key.key)
