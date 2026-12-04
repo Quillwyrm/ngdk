@@ -4,13 +4,14 @@ import "core:c"
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 import sdl "vendor:sdl3"
 import ttf "vendor:sdl3/ttf"
 
 
-// Font resources ================================================================================
+// Font resources --------------------------------------------------------------------------------
 
 @(private)
 MISSING_GLYPH_KEY :: rune(-1)
@@ -29,6 +30,10 @@ CachedGlyph :: struct {
 Font :: struct {
 	handle: ^ttf.Font,
 
+	// Memory-loaded fonts own the stream and bytes borrowed by the native font.
+	source_io:    ^sdl.IOStream,
+	source_bytes: []u8,
+
 	glyphs: map[rune]CachedGlyph,
 
 	atlases: [dynamic]struct {
@@ -42,7 +47,7 @@ Font :: struct {
 }
 
 
-// State ========================================================================================
+// State ----------------------------------------------------------------------------------------
 
 @(private)
 Text := struct {
@@ -61,7 +66,7 @@ Text := struct {
 }{}
 
 
-// Resource primitives ===========================================================================
+// Resource primitives ---------------------------------------------------------------------------
 
 // Release one font's native resources, cached storage and record.
 // Selection and the ownership list are handled by the caller.
@@ -72,26 +77,38 @@ font_release :: proc(font: ^Font) {
 	}
 	delete(font.atlases)
 	delete(font.glyphs)
+
 	ttf.CloseFont(font.handle)
-	free(font)
+	if font.source_io != nil {
+		_ = sdl.CloseIO(font.source_io)
+	}
+	delete(font.source_bytes, Runtime.allocator)
+	free(font, Runtime.allocator)
 }
 
-// Take ownership of the native font on success or failure.
+// Take ownership of the native font and any supplied source storage on success or failure.
 // Register it for shutdown only after its storage and settings are ready.
 @(private)
-font_create :: proc(handle: ^ttf.Font) -> ^Font {
-	font, allocation_error := new(Font)
+font_create :: proc(handle: ^ttf.Font, source_io: ^sdl.IOStream = nil, source_bytes: []u8 = nil) -> ^Font {
+	font, allocation_error := new(Font, Runtime.allocator)
 	if allocation_error != nil {
 		ttf.CloseFont(handle)
+		if source_io != nil {
+			_ = sdl.CloseIO(source_io)
+		}
+		delete(source_bytes, Runtime.allocator)
 
 		reason, _ := fmt.enum_value_to_string(allocation_error)
 		sdl.SetError("Could not allocate memory for the font (%.*s)", c.int(len(reason)), raw_data(reason))
 		return nil
 	}
 
-	font.handle  = handle
-	font.glyphs  = make(type_of(font.glyphs))
-	font.atlases = make(type_of(font.atlases))
+	font.handle       = handle
+	font.source_io    = source_io
+	font.source_bytes = source_bytes
+
+	font.glyphs  = make(type_of(font.glyphs), Runtime.allocator)
+	font.atlases = make(type_of(font.atlases), Runtime.allocator)
 	_ = sdl.GetDefaultTextureScaleMode(SDL_Renderer, &font.texture_filter)
 
 	_, allocation_error = append(&Text.fonts, font)
@@ -106,7 +123,7 @@ font_create :: proc(handle: ^ttf.Font) -> ^Font {
 }
 
 
-// Glyph metrics ================================================================================
+// Glyph metrics --------------------------------------------------------------------------------
 
 // Get cached metrics or acquire them, using one missing-glyph record for unavailable codepoints.
 // A missing tab gets its own invisible four-space advance. Returns nil after reporting acquisition failure.
@@ -153,7 +170,7 @@ get_or_create_glyph :: proc(font: ^Font, codepoint: rune) -> ^CachedGlyph {
 }
 
 
-// Glyph images =================================================================================
+// Glyph images ---------------------------------------------------------------------------------
 
 // Acquire and upload an image for a nonempty cached glyph whose texture is absent.
 // Publish the image and shelf position after upload; report and return false on failure.
@@ -249,7 +266,7 @@ upload_glyph :: proc(font: ^Font, codepoint: rune, glyph: ^CachedGlyph) -> bool 
 }
 
 
-// Character spacing =============================================================================
+// Character spacing -----------------------------------------------------------------------------
 
 // Return the adjustment before the current character: kerning plus additional letter spacing.
 // The first character has no gap; tab boundaries use only the additional spacing.
@@ -269,7 +286,7 @@ glyph_gap :: proc(font: ^Font, previous, current: rune) -> f32 {
 }
 
 
-// Line planning ================================================================================
+// Line planning --------------------------------------------------------------------------------
 
 // Find one line's accepted UTF-8 byte range and advance; zero wrap_width disables automatic wrapping.
 // Return the next line's byte offset, including len(text) for a trailing blank line; -1 ends the block.
@@ -366,7 +383,7 @@ find_text_line :: proc(font: ^Font, text: string, start_offset: int, wrap_width:
 }
 
 
-// Block measurement ============================================================================
+// Block measurement ----------------------------------------------------------------------------
 
 // Aggregate the planned lines into unscaled block dimensions, without creating drawing geometry.
 // Wrapped blocks keep the supplied width. A reported metrics failure returns zero dimensions.
@@ -400,7 +417,7 @@ measure_text_block :: proc(font: ^Font, text: string, wrap_width: f32) -> [2]f32
 }
 
 
-// Drawing ======================================================================================
+// Drawing --------------------------------------------------------------------------------------
 
 // Plan each line before building its glyphs, then place the block and submit texture runs in source order.
 // Geometry remains unsubmitted until the complete block is ready; acquisition failure abandons this draw.
@@ -520,7 +537,10 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 		}
 
 		vertices := Text.vertices[4 * run_start:4 * run_end]
-		_ = sdl.SetTextureBlendMode(texture, Gfx.blend_mode)
+		if !sdl.SetTextureBlendMode(texture, Gfx.blend_mode) {
+			fmt.eprintfln("ngdk.text: could not apply draw blend mode %v: %s", Gfx.blend_mode, sdl.GetError())
+			return
+		}
 		if !sdl.RenderGeometry(SDL_Renderer, texture, raw_data(vertices), c.int(len(vertices)), raw_data(Text.indices), c.int(6 * quad_count)) {
 			fmt.eprintln("ngdk.text: could not submit text geometry:", sdl.GetError())
 			return
@@ -530,19 +550,18 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 }
 
 
-// Public resources ===============================================================================
+// Public resources -------------------------------------------------------------------------------
 
-// Load a font at size points; returns nil on failure.
-// Release it with destroy_font, or leave it for shutdown.
-load_font :: proc(path: string, size: f32) -> ^Font {
-	path_c, allocation_error := strings.clone_to_cstring(path)
+@(private)
+load_font_from_file :: proc(path: string, size: f32) -> ^Font {
+	path_c, allocation_error := strings.clone_to_cstring(path, Runtime.allocator)
 	if allocation_error != nil {
 		reason, _ := fmt.enum_value_to_string(allocation_error)
 		sdl.SetError("Could not allocate memory for the font path (%.*s)", c.int(len(reason)), raw_data(reason))
 		fmt.eprintfln("ngdk.load_font: could not load '%s' at size %g: %s", path, size, sdl.GetError())
 		return nil
 	}
-	defer delete(path_c)
+	defer delete(path_c, Runtime.allocator)
 
 	handle := ttf.OpenFont(path_c, size)
 	if handle == nil {
@@ -554,6 +573,46 @@ load_font :: proc(path: string, size: f32) -> ^Font {
 		fmt.eprintfln("ngdk.load_font: could not load '%s' at size %g: %s", path, size, sdl.GetError())
 	}
 	return font
+}
+
+// Keep a private copy because SDL_ttf can read the stream throughout the font's lifetime.
+@(private)
+load_font_from_memory :: proc(data: []u8, size: f32) -> ^Font {
+	source_bytes, allocation_error := slice.clone(data, Runtime.allocator)
+	if allocation_error != nil {
+		reason, _ := fmt.enum_value_to_string(allocation_error)
+		sdl.SetError("Could not allocate memory for a copy of the font data (%.*s)", c.int(len(reason)), raw_data(reason))
+		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
+		return nil
+	}
+
+	source_io := sdl.IOFromConstMem(raw_data(source_bytes), uint(len(source_bytes)))
+	if source_io == nil {
+		delete(source_bytes, Runtime.allocator)
+		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
+		return nil
+	}
+
+	handle := ttf.OpenFontIO(source_io, false, size)
+	if handle == nil {
+		_ = sdl.CloseIO(source_io)
+		delete(source_bytes, Runtime.allocator)
+		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
+		return nil
+	}
+
+	font := font_create(handle, source_io, source_bytes)
+	if font == nil {
+		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
+	}
+	return font
+}
+
+// Load a font file or encoded font bytes at size points; returns nil on failure.
+// Release it with destroy_font, or leave it for shutdown.
+load_font :: proc {
+	load_font_from_file,
+	load_font_from_memory,
 }
 
 // Release a font and its cached glyphs.
@@ -575,7 +634,7 @@ destroy_font :: proc(font: ^Font) {
 }
 
 
-// Text state ===================================================================================
+// Text state -----------------------------------------------------------------------------------
 
 // Select the font for drawing and for queries that omit a font. Pass nil to restore the built-in font.
 set_font :: proc(font: ^Font) {
@@ -598,7 +657,7 @@ set_line_spacing :: proc(spacing: f32) {
 }
 
 
-// Measurement ==================================================================================
+// Measurement ----------------------------------------------------------------------------------
 
 // Return the text's advance width and layout height before scaling.
 measure_text :: proc(text: string, font: ^Font = nil) -> [2]f32 {
@@ -649,7 +708,7 @@ measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_wi
 }
 
 
-// Native font queries =============================================================================
+// Native font queries -----------------------------------------------------------------------------
 
 // Return the font's height in pixels.
 font_height :: proc(font: ^Font = nil) -> int {
@@ -696,7 +755,7 @@ glyph_metrics :: proc(codepoint: rune, font: ^Font = nil) -> (min_x: int, max_x:
 }
 
 
-// Drawing ======================================================================================
+// Drawing --------------------------------------------------------------------------------------
 
 // Draw UTF-8 text at pos using the selected font.
 // Rotation is in radians; origin is a fraction of the complete text block's size.

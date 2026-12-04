@@ -14,7 +14,7 @@ Nimble Game Dev Kit (NGDK) is a single Odin package for native 2D game and tool 
 
 ## Graphics
 
-- [graphics](graphics.md) - Drawing state, transforms, coordinate conversion, textures, clearing, and presentation.
+- [graphics](graphics.md) - Drawing state, transforms, coordinate conversion, textures, rectangles, render targets, clipping, clearing, and presentation.
 - [text](text.md) - Fonts, text drawing, wrapping, measurement, and glyph queries.
 
 ## Conventions
@@ -23,7 +23,7 @@ All pages describe the `ngdk` package, grouped by functionality. `Font` and `Key
 
 Use the API on the main thread, with one window and renderer. Call `init` before using it and `shutdown` when finished.
 
-Use the same persistent `context.allocator` for `init`, `load_font`, `destroy_font` and `shutdown`. The normal default heap allocator is suitable. Keep the allocator available until shutdown.
+`init` retains its allocator for internal Odin allocations and cleanup. The default is `context.allocator`; the normal heap is suitable. Keep the allocator and its backing storage usable until shutdown. Caller-owned outputs, such as clipboard text, retain their own allocation contract.
 
 The application owns its main loop, simulation and drawing order. Call `update` before using the current frame's input and timing. Clearing and presentation are explicit calls to `render_clear` and `render_present`. See the [sample application](../../sample/main.odin) for a complete example.
 

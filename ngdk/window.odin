@@ -7,7 +7,7 @@ import sdl "vendor:sdl3"
 import image "vendor:sdl3/image"
 
 
-// State ========================================================================================
+// State ----------------------------------------------------------------------------------------
 
 @(private)
 Window := struct {
@@ -24,7 +24,7 @@ Window := struct {
 }{}
 
 
-// Event processing =============================================================================
+// Event processing -----------------------------------------------------------------------------
 
 @(private)
 window_handle_event :: proc(event: sdl.WindowEvent) {
@@ -51,7 +51,7 @@ window_handle_event :: proc(event: sdl.WindowEvent) {
 }
 
 
-// Window properties =============================================================================
+// Window properties -----------------------------------------------------------------------------
 
 // Return the client-area size as {width, height} in window coordinates.
 window_size :: proc() -> [2]int {
@@ -68,7 +68,7 @@ window_position :: proc() -> [2]int {
 }
 
 
-// Window state ==================================================================================
+// Window state ----------------------------------------------------------------------------------
 
 // True if the window has keyboard focus.
 window_is_focused :: proc() -> bool {
@@ -106,7 +106,7 @@ window_is_visible :: proc() -> bool {
 }
 
 
-// Window transitions =============================================================================
+// Window transitions -----------------------------------------------------------------------------
 
 // True if the window moved during the last update.
 window_moved :: proc() -> bool {
@@ -144,7 +144,7 @@ window_restored :: proc() -> bool {
 }
 
 
-// Window control =================================================================================
+// Window control ---------------------------------------------------------------------------------
 
 // Request a client-area size of {width, height} in window coordinates.
 set_window_size :: proc(#no_broadcast size: [2]int) {
@@ -162,24 +162,24 @@ set_window_position :: proc(#no_broadcast pos: [2]int) {
 
 // Set the window title from UTF-8 text.
 set_window_title :: proc(title: string) {
-	title_c, allocation_error := strings.clone_to_cstring(title)
+	title_c, allocation_error := strings.clone_to_cstring(title, Runtime.allocator)
 	if allocation_error != nil {
 		fmt.eprintfln("ngdk.set_window_title: could not allocate the window title (%v).", allocation_error)
 		return
 	}
-	defer delete(title_c)
+	defer delete(title_c, Runtime.allocator)
 
 	_ = sdl.SetWindowTitle(SDL_Window, title_c)
 }
 
 // Load and apply a window icon from an image file.
 set_window_icon :: proc(path: string) {
-	path_c, allocation_error := strings.clone_to_cstring(path)
+	path_c, allocation_error := strings.clone_to_cstring(path, Runtime.allocator)
 	if allocation_error != nil {
 		fmt.eprintfln("ngdk.set_window_icon: could not allocate the icon path for '%s' (%v).", path, allocation_error)
 		return
 	}
-	defer delete(path_c)
+	defer delete(path_c, Runtime.allocator)
 
 	icon := image.Load(path_c)
 	if icon == nil {
@@ -242,7 +242,7 @@ hide_window :: proc() {
 }
 
 
-// Cursor control =================================================================================
+// Cursor control ---------------------------------------------------------------------------------
 
 // Select the mouse cursor shape.
 set_cursor :: proc(shape: sdl.SystemCursor) {

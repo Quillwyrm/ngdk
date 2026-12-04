@@ -4,23 +4,26 @@ package ngdk
 
 import "core:c"
 import "core:fmt"
+import "core:mem"
 import "core:os"
 import "core:strings"
 import sdl "vendor:sdl3"
 import ttf "vendor:sdl3/ttf"
 
 
-// Native resources ==============================================================================
+// Native resources ------------------------------------------------------------------------------
 
 // Borrowed native window and renderer handles for direct SDL calls.
 SDL_Window:   ^sdl.Window
 SDL_Renderer: ^sdl.Renderer
 
 
-// Runtime state =================================================================================
+// Runtime state ---------------------------------------------------------------------------------
 
 @(private)
 Runtime := struct {
+	allocator: mem.Allocator,
+
 	quit_requested: bool,
 	quit_accepted:  bool,
 	last_update_ns: Maybe(u64),
@@ -31,7 +34,7 @@ Runtime := struct {
 }{}
 
 
-// Diagnostics ===================================================================================
+// Diagnostics -----------------------------------------------------------------------------------
 
 // Return the current error message.
 // Copy the string to retain it across later calls.
@@ -40,7 +43,7 @@ get_error :: proc() -> string {
 }
 
 
-// Renderer settings =============================================================================
+// Renderer settings -----------------------------------------------------------------------------
 
 // Enable or disable synchronization with the display's refresh rate (VSync).
 set_vsync :: proc(enabled: bool) {
@@ -53,7 +56,7 @@ set_default_texture_filter :: proc(mode: sdl.ScaleMode) {
 }
 
 
-// Handlers ======================================================================================
+// Handlers --------------------------------------------------------------------------------------
 
 // Register a callback for each SDL event processed by update; the event is borrowed for the call.
 // Pass nil to remove the callback.
@@ -68,7 +71,7 @@ set_quit_handler :: proc(handler: proc() -> bool) {
 }
 
 
-// Frame coordination ============================================================================
+// Frame coordination ----------------------------------------------------------------------------
 
 // Return elapsed seconds between update starts.
 delta_time :: proc() -> f32 {
@@ -143,19 +146,21 @@ update :: proc() -> bool {
 }
 
 
-// Lifetime ======================================================================================
+// Lifetime --------------------------------------------------------------------------------------
 
 // Open a window and initialize drawing, text, input and timing.
-// Exit if initialization fails.
-init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl.WindowFlags = {}) {
+// Keep the allocator usable until shutdown. Exit if initialization fails.
+init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl.WindowFlags = {}, allocator: mem.Allocator = context.allocator) {
 	ensure(SDL_Renderer == nil, "ngdk.init: already initialized; call ngdk.shutdown first.")
 
-	title_c, allocation_error := strings.clone_to_cstring(title)
+	Runtime = {allocator = allocator}
+
+	title_c, allocation_error := strings.clone_to_cstring(title, Runtime.allocator)
 	if allocation_error != nil {
 		fmt.eprintfln("ngdk.init: could not allocate the window title (%v).", allocation_error)
 		os.exit(1)
 	}
-	defer delete(title_c)
+	defer delete(title_c, Runtime.allocator)
 
 	if !sdl.CreateWindowAndRenderer(title_c, c.int(window_size.x), c.int(window_size.y), window_flags, &SDL_Window, &SDL_Renderer) {
 		fmt.eprintln("ngdk.init: could not create the window and renderer:", sdl.GetError())
@@ -164,16 +169,15 @@ init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl
 
 	set_vsync(true)
 
-	Runtime = {}
 	Window = {}
 
 	Input = {}
-	Input.text_buffer = make([dynamic]u8)
+	Input.text_buffer = make([dynamic]u8, Runtime.allocator)
 
+	Gfx = {}
 	Gfx.color      = {1, 1, 1, 1}
 	Gfx.blend_mode = sdl.BLENDMODE_BLEND
 
-	Gfx.transform_depth    = 0
 	Gfx.transform_stack[0] = 1
 
 	if !ttf.Init() {
@@ -184,10 +188,10 @@ init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl
 	Text = {}
 	Text.alignment = .LEFT
 
-	Text.fonts         = make(type_of(Text.fonts))
-	Text.vertices      = make(type_of(Text.vertices))
-	Text.quad_textures = make(type_of(Text.quad_textures))
-	Text.indices       = make(type_of(Text.indices))
+	Text.fonts         = make(type_of(Text.fonts), Runtime.allocator)
+	Text.vertices      = make(type_of(Text.vertices), Runtime.allocator)
+	Text.quad_textures = make(type_of(Text.quad_textures), Runtime.allocator)
+	Text.indices       = make(type_of(Text.indices), Runtime.allocator)
 
 	default_font_bytes :: #load("assets/EnterCommand.ttf")
 	font_stream := sdl.IOFromConstMem(raw_data(default_font_bytes), len(default_font_bytes))

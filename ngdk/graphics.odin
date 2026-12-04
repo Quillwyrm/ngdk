@@ -4,15 +4,19 @@ import "core:c"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:os"
 import "core:strings"
 import sdl "vendor:sdl3"
 import image "vendor:sdl3/image"
 
 
-// State ========================================================================================
+// State ----------------------------------------------------------------------------------------
 
 @(private)
 MAX_TRANSFORM_DEPTH :: 32
+
+@(private)
+MAX_CLIP_DEPTH :: 32
 
 @(private)
 Gfx := struct {
@@ -23,10 +27,16 @@ Gfx := struct {
 	// Entry zero is root.
 	transform_stack: [MAX_TRANSFORM_DEPTH + 1]matrix[3, 3]f32,
 	transform_depth: int,
+
+	// Each scope saves the preceding native clip; nil means disabled.
+	// All active scopes belong to one target.
+	clip_stack:  [MAX_CLIP_DEPTH]Maybe(sdl.Rect),
+	clip_depth:  int,
+	clip_target: ^sdl.Texture,
 }{}
 
 
-// Drawing placement =============================================================================
+// Drawing placement -----------------------------------------------------------------------------
 
 // Combine per-draw placement with the current scope.
 // current_scope * T(pos) * R(rotation) * S(scale) * T(-origin * size).
@@ -48,9 +58,9 @@ calculate_draw_transform :: proc(pos, size, scale: [2]f32, rotation: f32, origin
 }
 
 
-// Drawing state ================================================================================
+// Drawing state --------------------------------------------------------------------------------
 
-// Tint subsequent drawing with color, using RGBA components from 0 to 255.
+// Set the color for subsequent drawing, using RGBA components from 0 to 255.
 set_draw_color :: proc(color: sdl.Color) {
 	Gfx.color = sdl.FColor(cast([4]f32)color / 255)
 }
@@ -61,7 +71,7 @@ set_draw_blend_mode :: proc(mode: sdl.BlendMode) {
 }
 
 
-// Transforms ===================================================================================
+// Transforms -----------------------------------------------------------------------------------
 
 // Operations accumulate by postmultiplication: M = M * operation.
 // Root changes persist across frames. Balanced scopes restore the parent space.
@@ -123,7 +133,7 @@ transform_scale :: proc(factors: [2]f32) {
 }
 
 
-// Coordinate conversion =========================================================================
+// Coordinate conversion -------------------------------------------------------------------------
 
 // Convert a point from the current local coordinates to window coordinates.
 local_to_window :: proc(#no_broadcast point: [2]f32) -> [2]f32 {
@@ -143,25 +153,84 @@ window_to_local :: proc(#no_broadcast point: [2]f32) -> [2]f32 {
 }
 
 
-// Texture resources ===============================================================================
+// Texture resources -------------------------------------------------------------------------------
 
-// Load an image file as a texture; returns nil on failure.
-// Release it with destroy_texture, or leave it for shutdown.
-load_texture :: proc(path: string) -> ^sdl.Texture {
-	path_c, allocation_error := strings.clone_to_cstring(path)
+@(private)
+load_texture_from_file :: proc(path: string) -> ^sdl.Texture {
+	path_c, allocation_error := strings.clone_to_cstring(path, Runtime.allocator)
 	if allocation_error != nil {
 		reason, _ := fmt.enum_value_to_string(allocation_error)
 		sdl.SetError("Could not allocate memory for the texture path (%.*s)", c.int(len(reason)), raw_data(reason))
 		fmt.eprintfln("ngdk.load_texture: could not load '%s': %s", path, sdl.GetError())
 		return nil
 	}
-	defer delete(path_c)
+	defer delete(path_c, Runtime.allocator)
 
 	texture := image.LoadTexture(SDL_Renderer, path_c)
 	if texture == nil {
 		fmt.eprintfln("ngdk.load_texture: could not load '%s': %s", path, sdl.GetError())
 	}
 	return texture
+}
+
+// The decoder closes the stream before returning and retains no source bytes.
+@(private)
+load_texture_from_memory :: proc(data: []u8) -> ^sdl.Texture {
+	stream := sdl.IOFromConstMem(raw_data(data), uint(len(data)))
+	if stream == nil {
+		fmt.eprintfln("ngdk.load_texture: could not load an image from %d bytes: %s", len(data), sdl.GetError())
+		return nil
+	}
+
+	texture := image.LoadTexture_IO(SDL_Renderer, stream, true)
+	if texture == nil {
+		fmt.eprintfln("ngdk.load_texture: could not load an image from %d bytes: %s", len(data), sdl.GetError())
+	}
+	return texture
+}
+
+// Load an image file or encoded image bytes as a texture; returns nil on failure.
+// Release it with destroy_texture, or leave it for shutdown.
+load_texture :: proc {
+	load_texture_from_file,
+	load_texture_from_memory,
+}
+
+// Create an RGBA texture for pixel uploads; returns nil on failure. Initial pixels are undefined.
+create_texture :: proc(#no_broadcast size: [2]int) -> ^sdl.Texture {
+	texture := sdl.CreateTexture(SDL_Renderer, .RGBA32, .STATIC, c.int(size.x), c.int(size.y))
+	if texture == nil {
+		fmt.eprintfln("ngdk.create_texture: could not create a %d x %d texture: %s", size.x, size.y, sdl.GetError())
+	}
+	return texture
+}
+
+// Upload tightly packed RGBA pixels to a texture or one of its regions.
+// Nil textures and empty regions are no-ops.
+update_texture :: proc(texture: ^sdl.Texture, pixels: []sdl.Color, region: Maybe(sdl.Rect) = nil) {
+	if texture == nil {
+		return
+	}
+
+	dst, has_region := region.(sdl.Rect)
+	if !has_region {
+		dst = {0, 0, texture.w, texture.h}
+	}
+	ensure(dst.w >= 0 && dst.h >= 0, "ngdk.update_texture: region width and height must be nonnegative.")
+	ensure(dst.x >= 0 && dst.y >= 0 && i64(dst.x) + i64(dst.w) <= i64(texture.w) && i64(dst.y) + i64(dst.h) <= i64(texture.h), "ngdk.update_texture: update region must lie completely within the texture.")
+	if dst.w == 0 || dst.h == 0 {
+		return
+	}
+
+	// SDL receives raw memory, so establish the slice's format, length and row pitch here.
+	ensure(texture.format == .RGBA32, "ngdk.update_texture: texture must use RGBA32 for uploads from []sdl.Color.")
+	ensure(i64(len(pixels)) >= i64(dst.w) * i64(dst.h), "ngdk.update_texture: pixel slice is too short; supply one color for each pixel in the update region.")
+	row_bytes := i64(dst.w) * size_of(sdl.Color)
+	ensure(row_bytes <= i64(max(c.int)), "ngdk.update_texture: update region is too wide for SDL's row pitch; upload narrower regions.")
+
+	if !sdl.UpdateTexture(texture, &dst, raw_data(pixels), c.int(row_bytes)) {
+		fmt.eprintfln("ngdk.update_texture: could not upload region {%d, %d, %d, %d}: %s", dst.x, dst.y, dst.w, dst.h, sdl.GetError())
+	}
 }
 
 // Release a texture.
@@ -172,7 +241,117 @@ destroy_texture :: proc(texture: ^sdl.Texture) {
 }
 
 
-// Texture drawing ===============================================================================
+// Render targets -------------------------------------------------------------------------------
+
+// Create an RGBA texture that can receive drawing; returns nil on failure.
+// Initial pixels are undefined.
+create_render_target :: proc(#no_broadcast size: [2]int) -> ^sdl.Texture {
+	texture := sdl.CreateTexture(SDL_Renderer, .RGBA32, .TARGET, c.int(size.x), c.int(size.y))
+	if texture == nil {
+		fmt.eprintfln("ngdk.create_render_target: could not create a %d x %d render target: %s", size.x, size.y, sdl.GetError())
+	}
+	return texture
+}
+
+// Direct subsequent drawing to texture. Pass nil to draw to the window.
+set_render_target :: proc(texture: ^sdl.Texture) {
+	ensure(Gfx.clip_depth == 0 || texture == Gfx.clip_target, "ngdk.set_render_target: end the clipping scopes before selecting another render target.")
+
+	if !sdl.SetRenderTarget(SDL_Renderer, texture) {
+		fmt.eprintln("ngdk.set_render_target: could not select the render target:", sdl.GetError())
+		os.exit(1)
+	}
+}
+
+
+// Clipping -------------------------------------------------------------------------------------
+
+// Begin a nested clip in viewport-relative coordinates, intersecting the current clip.
+// The current transform does not affect rect. End the scope before switching render targets.
+clip_begin :: proc(rect: sdl.Rect) {
+	ensure(Gfx.clip_depth < MAX_CLIP_DEPTH, "ngdk.clip_begin: nesting limit reached (32); check for missing clip_end calls.")
+	ensure(rect.w >= 0 && rect.h >= 0, "ngdk.clip_begin: clip width and height must be nonnegative; use zero to hide all drawing.")
+
+	target, _ := sdl.GetRenderTarget(SDL_Renderer).(^sdl.Texture)
+	if Gfx.clip_depth == 0 {
+		Gfx.clip_target = target
+	} else {
+		ensure(target == Gfx.clip_target, "ngdk.clip_begin: render target changed inside the clipping scope; restore its target before nesting another scope.")
+	}
+
+	// Save native state, including an enclosing clip established through SDL.
+	Gfx.clip_stack[Gfx.clip_depth] = nil
+	effective := rect
+	if sdl.RenderClipEnabled(SDL_Renderer) {
+		previous: sdl.Rect
+		_ = sdl.GetRenderClipRect(SDL_Renderer, &previous)
+		Gfx.clip_stack[Gfx.clip_depth] = previous
+		if !sdl.GetRectIntersection(rect, previous, &effective) {
+			effective = {}
+		}
+	}
+
+	// An enabled empty rectangle clips everything. Passing nil would disable clipping.
+	if !sdl.SetRenderClipRect(SDL_Renderer, &effective) {
+		fmt.eprintln("ngdk.clip_begin: could not apply the clipping rectangle:", sdl.GetError())
+		os.exit(1)
+	}
+	Gfx.clip_depth += 1
+}
+
+// Restore the clipping state saved by the matching clip_begin.
+clip_end :: proc() {
+	ensure(Gfx.clip_depth > 0, "ngdk.clip_end: called without a matching clip_begin.")
+	target, _ := sdl.GetRenderTarget(SDL_Renderer).(^sdl.Texture)
+	ensure(target == Gfx.clip_target, "ngdk.clip_end: render target changed inside the clipping scope; restore its target before ending the scope.")
+
+	saved_rect, was_enabled := Gfx.clip_stack[Gfx.clip_depth - 1].(sdl.Rect)
+	rect: ^sdl.Rect
+	if was_enabled {
+		rect = &saved_rect
+	}
+	if !sdl.SetRenderClipRect(SDL_Renderer, rect) {
+		fmt.eprintln("ngdk.clip_end: could not restore the clipping rectangle:", sdl.GetError())
+		os.exit(1)
+	}
+	Gfx.clip_depth -= 1
+}
+
+
+// Shape drawing ---------------------------------------------------------------------------------
+
+// Draw a filled rectangle using the current drawing state.
+// Rotation is in radians; origin is a fraction of the rectangle's size.
+draw_rect :: proc(rect: sdl.FRect, rotation: f32 = 0, origin: [2]f32 = 0) {
+	size := [2]f32{rect.w, rect.h}
+	rect_to_render := calculate_draw_transform({rect.x, rect.y}, size, 1, rotation, origin)
+
+	// Quad: transformed corners and the current drawing color.
+	tl := (rect_to_render * [3]f32{0, 0, 1}).xy
+	tr := (rect_to_render * [3]f32{size.x, 0, 1}).xy
+	br := (rect_to_render * [3]f32{size.x, size.y, 1}).xy
+	bl := (rect_to_render * [3]f32{0, size.y, 1}).xy
+
+	vertices := [4]sdl.Vertex{
+		{position = sdl.FPoint(tl), color = Gfx.color},
+		{position = sdl.FPoint(tr), color = Gfx.color},
+		{position = sdl.FPoint(br), color = Gfx.color},
+		{position = sdl.FPoint(bl), color = Gfx.color},
+	}
+	indices := [6]c.int{0, 1, 2, 0, 2, 3}
+
+	// Untextured geometry uses the renderer's blend mode.
+	if !sdl.SetRenderDrawBlendMode(SDL_Renderer, Gfx.blend_mode) {
+		fmt.eprintfln("ngdk.draw_rect: could not apply draw blend mode %v: %s", Gfx.blend_mode, sdl.GetError())
+		return
+	}
+	if !sdl.RenderGeometry(SDL_Renderer, nil, raw_data(vertices[:]), 4, raw_data(indices[:]), 6) {
+		fmt.eprintln("ngdk.draw_rect: could not submit rectangle geometry:", sdl.GetError())
+	}
+}
+
+
+// Texture drawing -------------------------------------------------------------------------------
 
 // Draw a rectangular region of texture at pos, with src measured in texture pixels.
 // Rotation is in radians; origin is a fraction of the region's size.
@@ -207,7 +386,10 @@ draw_texture_region :: proc(texture: ^sdl.Texture, src: sdl.Rect, #no_broadcast 
 	indices := [6]c.int{0, 1, 2, 0, 2, 3}
 
 	// Submission.
-	_ = sdl.SetTextureBlendMode(texture, Gfx.blend_mode)
+	if !sdl.SetTextureBlendMode(texture, Gfx.blend_mode) {
+		fmt.eprintfln("ngdk.draw_texture_region: could not apply draw blend mode %v: %s", Gfx.blend_mode, sdl.GetError())
+		return
+	}
 	if !sdl.RenderGeometry(SDL_Renderer, texture, raw_data(vertices[:]), 4, raw_data(indices[:]), 6) {
 		fmt.eprintln("ngdk.draw_texture_region: SDL_RenderGeometry failed:", sdl.GetError())
 	}
@@ -224,7 +406,7 @@ draw_texture :: proc(texture: ^sdl.Texture, #no_broadcast pos: [2]f32, scale: [2
 }
 
 
-// Clearing and presentation =====================================================================
+// Clearing and presentation ---------------------------------------------------------------------
 
 // Clear the entire current drawing target to color.
 render_clear :: proc(color: sdl.Color) {

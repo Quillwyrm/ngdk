@@ -63,9 +63,12 @@ A built-in font is available after initialization. Loaded fonts can be released 
 
 ```odin
 load_font(path: string, size: f32) -> ^Font
+load_font(data: []u8, size: f32) -> ^Font
 ```
 
-Loads a font at `size` points. Returns `nil` on failure. The font keeps the [default texture filter](runtime.md#set_default_texture_filter) selected when it is loaded. Release it early with [`destroy_font`](#destroy_font), or leave it for shutdown.
+Loads a font file or encoded font bytes at `size` points. Returns `nil` on failure. The font keeps the [default texture filter](runtime.md#set_default_texture_filter) selected when it is loaded. Release it early with [`destroy_font`](#destroy_font), or leave it for shutdown.
+
+The byte overload makes an owned copy, so the input slice can be released or reused after loading. `#load` can supply embedded font bytes directly.
 
 ### destroy_font
 

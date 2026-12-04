@@ -4,7 +4,7 @@
 
 - Ordinary game code should not require routine error-handling branches.
 - Failures should be observable, not silently concealed.
-- Return failure when the caller has a meaningful decision to make.
+- Expose failure results when the intended caller needs to decide how to proceed.
 - Terminate when continued execution would violate an essential invariant.
 - Do not introduce error machinery without a concrete requirement.
 
@@ -18,11 +18,15 @@ The failure policy of an operation is determined by its semantics, not by the re
 | Programming error or broken invariant | Enforce an earned check with `ensure`, or `panic` when already detected. |
 | Resource acquisition fails | Report and return a documented empty value. |
 | A supported empty resource is consumed | No-op, without repeating the diagnostic. |
-| Drawing or command submission fails | Report and continue, provided the underlying state remains usable. |
-| An operation has a meaningful recoverable failure | Return failure to the caller. |
+| An ordinary command or draw submission fails | Report and return, provided the underlying state remains usable. |
+| A public operation's failure requires an intended caller decision | Return a documented failure value. |
 | A native failure condition is excluded by established preconditions | No redundant check. |
 
 An empty value is only valid where the operation explicitly defines its meaning. Do not introduce arbitrary defaults, fallback resources or silent substitutions.
+
+Name the intended caller decision before adding a public success flag. Resource acquisition supplies a usable resource or an empty value the caller can act on. Ordinary commands such as texture uploads and text-input activation report failures without a public success result. A possible failure or hypothetical retry is insufficient reason to expose a boolean.
+
+Private status results serve the library's own control flow. Returning failure to stop layout or drawing before using unavailable glyph data is a concrete use; it does not require a public failure result.
 
 ## Diagnostics
 
@@ -42,7 +46,7 @@ Report a failure once, at the point where sufficient context is available.
 
 `ngdk.get_error()` returns the failure reason as an Odin `string`, borrowing SDL's error storage. NGDK and direct SDL calls share this storage; NGDK does not maintain a separate last-error value. The printed diagnostic adds the operation and relevant input to that reason.
 
-- Retrieve the explanation immediately after an operation returns a failure value, such as `nil` or `false`.
+- Retrieve the explanation immediately after an operation returns a failure value, such as `nil`.
 - Successful operations do not necessarily clear the message. Later SDL/NGDK calls can replace it, even when they succeed. Never use the presence of a message as a failure test.
 - Copy the string with `strings.clone` if it must survive further SDL/NGDK calls. The caller owns that copy and releases it when finished.
 
@@ -60,9 +64,11 @@ Check results when failure is possible under valid usage and handling that failu
 
 Do not mechanically check every native return value. Trust established preconditions and existing runtime checks. Do not duplicate native validation without a reason.
 
+If required setup fails, abandon the dependent operation instead of continuing with the previous state. For example, a failed texture blend-mode change must stop that draw rather than submit it with the old mode.
+
 ## State and ownership
 
-A successful return must uphold the operation's documented guarantees.
+When an operation reports success, its documented guarantees must hold.
 
 Do not publish partially initialized resources or continue using outputs from failed operations.
 

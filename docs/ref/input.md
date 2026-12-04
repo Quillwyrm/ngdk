@@ -161,10 +161,10 @@ Text input is separate from key state. It collects committed UTF-8 text, not key
 ### start_text_input
 
 ```odin
-start_text_input() -> bool
+start_text_input()
 ```
 
-Enables collection of committed UTF-8 text for [`text_input`](#text_input). Returns `false` on failure.
+Enables collection of committed UTF-8 text for [`text_input`](#text_input). Failure reports a diagnostic.
 
 ### stop_text_input
 

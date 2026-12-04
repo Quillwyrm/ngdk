@@ -59,10 +59,12 @@ The native renderer.
 ### init
 
 ```odin
-init(title: string, window_size: [2]int, window_flags: sdl.WindowFlags = {})
+init(title: string, window_size: [2]int, window_flags: sdl.WindowFlags = {}, allocator: mem.Allocator = context.allocator)
 ```
 
 Creates the window and renderer and initializes input, drawing and text. `window_size` is `{width, height}` in window coordinates. `window_flags` accepts SDL window flags, such as `{.RESIZABLE}`. VSync starts enabled.
+
+The allocator defaults to the caller's `context.allocator` and is retained for internal Odin allocations and cleanup. Keep it and its backing storage usable until shutdown. Later calls can use a different context allocator. SDL resources still use native allocation.
 
 #### Error Cases
 

@@ -1,6 +1,6 @@
 # graphics
 
-Texture resources, drawing state, transforms, coordinate conversion, and frame presentation.
+Textures, rectangles, render targets, clipping, drawing state, transforms, coordinate conversion, and frame presentation.
 
 ## Procedures
 
@@ -26,7 +26,23 @@ Texture resources, drawing state, transforms, coordinate conversion, and frame p
 **Texture Resources**
 
 * [`load_texture`](#load_texture)
+* [`create_texture`](#create_texture)
+* [`update_texture`](#update_texture)
 * [`destroy_texture`](#destroy_texture)
+
+**Render Targets**
+
+* [`create_render_target`](#create_render_target)
+* [`set_render_target`](#set_render_target)
+
+**Clipping**
+
+* [`clip_begin`](#clip_begin)
+* [`clip_end`](#clip_end)
+
+**Shape Drawing**
+
+* [`draw_rect`](#draw_rect)
 
 **Texture Drawing**
 
@@ -40,7 +56,7 @@ Texture resources, drawing state, transforms, coordinate conversion, and frame p
 
 ## Drawing State
 
-Tint and blend mode apply to texture and [text drawing](text.md#text-drawing) and persist until changed. The initial tint is opaque white; the initial blend mode is `sdl.BLENDMODE_BLEND`.
+Drawing color and blend mode apply to rectangles, textures and [text drawing](text.md#text-drawing) and persist until changed. The initial color is opaque white; the initial blend mode is `sdl.BLENDMODE_BLEND`.
 
 ### set_draw_color
 
@@ -48,7 +64,7 @@ Tint and blend mode apply to texture and [text drawing](text.md#text-drawing) an
 set_draw_color(color: sdl.Color)
 ```
 
-Sets the RGBA tint for subsequent texture and text draws, with components from 0 to 255. Native texture color and alpha modulation do not affect these draws.
+Sets the fill color for rectangles and the tint for texture and text draws, with RGBA components from 0 to 255. Native texture color and alpha modulation do not affect these draws.
 
 ### set_draw_blend_mode
 
@@ -56,7 +72,9 @@ Sets the RGBA tint for subsequent texture and text draws, with components from 0
 set_draw_blend_mode(mode: sdl.BlendMode)
 ```
 
-Sets blending for subsequent texture and text draws. Drawing applies this mode to the native textures and leaves it there.
+Sets blending for subsequent rectangle, texture and text draws. Drawing applies this mode to the native renderer or texture and leaves it there.
+
+Custom blend modes depend on renderer support. If applying the mode fails, drawing reports a diagnostic and stops that draw.
 
 ## Transforms
 
@@ -132,6 +150,8 @@ Multiplies the current coordinate scale by `factors`. A scalar applies uniform s
 
 These conversions include both the current transform and SDL's drawing-to-window mapping. Window coordinates match those returned by [`mouse_position`](input.md#mouse_position).
 
+They do not account for where a render-target texture is later drawn in the window.
+
 ### local_to_window
 
 ```odin
@@ -156,9 +176,50 @@ Textures are native SDL resources associated with [`SDL_Renderer`](runtime.md#sd
 
 ```odin
 load_texture(path: string) -> ^sdl.Texture
+load_texture(data: []u8) -> ^sdl.Texture
 ```
 
-Loads an image file using the current [default texture filter](runtime.md#set_default_texture_filter). Returns `nil` on failure. Release it early with [`destroy_texture`](#destroy_texture), or leave it for shutdown.
+Loads an image file or encoded image bytes using the current [default texture filter](runtime.md#set_default_texture_filter). Returns `nil` on failure. Release it early with [`destroy_texture`](#destroy_texture), or leave it for shutdown.
+
+The byte slice is borrowed only during loading and can be released afterward. Use `#load` to embed an image:
+
+```odin
+texture := gd.load_texture(#load("assets/player.png"))
+```
+
+### create_texture
+
+```odin
+create_texture(size: [2]int) -> ^sdl.Texture
+```
+
+Creates an `RGBA32` texture for pixel uploads, using the current default texture filter. `size` is `{width, height}` in whole pixels. Returns `nil` on failure.
+
+Initial pixels are undefined. Upload the required pixels before drawing the texture. Release it with `destroy_texture`, or leave it for shutdown.
+
+### update_texture
+
+```odin
+update_texture(texture: ^sdl.Texture, pixels: []sdl.Color, region: Maybe(sdl.Rect) = nil)
+```
+
+Uploads tightly packed RGBA pixels. Omitting `region` updates the full texture; a supplied rectangle selects the destination region in whole texture pixels.
+
+Supply at least one color per pixel in that region, with no gaps between rows. Extra trailing colors are ignored. The slice is borrowed only during the call, and its alpha representation is preserved.
+
+```odin
+texture := gd.create_texture({64, 32})
+gd.update_texture(texture, pixels)
+gd.update_texture(texture, region_pixels, sdl.Rect{16, 8, 32, 16})
+```
+
+Compatible native SDL textures are supported, including render targets. The texture must use `sdl.PixelFormat.RGBA32`. Image loading chooses its own format; use `create_texture` when you need a known RGBA32 upload destination.
+
+A `nil` texture or a zero-area region is a no-op. Native upload failure reports a diagnostic.
+
+#### Error Cases
+
+An incompatible format, insufficient pixels, an out-of-bounds region, negative region dimensions or a row too wide for SDL's integer pitch is a programming error.
 
 ### destroy_texture
 
@@ -167,6 +228,107 @@ destroy_texture(texture: ^sdl.Texture)
 ```
 
 Releases a texture. Passing `nil` has no effect. Do not use the pointer after destruction.
+
+## Render Targets
+
+Render targets are native textures that can receive texture and text drawing. They use the same drawing operations and resource lifetime as other textures.
+
+### create_render_target
+
+```odin
+create_render_target(size: [2]int) -> ^sdl.Texture
+```
+
+Creates an `RGBA32` render target using the current default texture filter. `size` is `{width, height}` in whole pixels. Returns `nil` on failure.
+
+Initial pixels are undefined. Select and clear the target, or draw every required pixel, before sampling it. Release it with `destroy_texture`, or leave it for shutdown.
+
+### set_render_target
+
+```odin
+set_render_target(texture: ^sdl.Texture)
+```
+
+Directs subsequent drawing to a render-target texture. Pass `nil` to draw to the window. Transform, tint, blend mode and text settings remain in effect. Each target has its own native viewport, scale, logical presentation and clip state.
+
+End active clipping scopes before selecting a different target. Native target-selection failure reports a diagnostic and exits, because the drawing destination may no longer be reliable.
+
+To save and restore the native target:
+
+```odin
+previous_target, _ := sdl.GetRenderTarget(gd.SDL_Renderer).(^sdl.Texture)
+gd.set_render_target(target)
+// Draw into target.
+gd.set_render_target(previous_target)
+```
+
+### Transparent Targets
+
+Ordinary alpha-blended drawing over transparent black produces premultiplied content. Select premultiplied blending when drawing that result:
+
+```odin
+gd.set_render_target(target)
+gd.render_clear({0, 0, 0, 0})
+// Draw ordinary textures and text with the normal blend mode.
+gd.set_render_target(nil)
+
+gd.set_draw_blend_mode(sdl.BLENDMODE_BLEND_PREMULTIPLIED)
+gd.set_draw_color({255, 255, 255, 255})
+gd.draw_texture(target, {0, 0})
+gd.set_draw_blend_mode(sdl.BLENDMODE_BLEND)
+```
+
+Tint remains literal RGBA modulation. To fade premultiplied content, reduce all four tint channels together, for example `{128, 128, 128, 128}` for roughly half-opacity white. Restore the appropriate tint and blend mode before drawing ordinary images or text.
+
+## Clipping
+
+Clipping limits rectangle, texture and text drawing to a rectangle. It does not affect `render_clear`.
+
+### clip_begin
+
+```odin
+clip_begin(rect: sdl.Rect)
+```
+
+Begins a nested clip, intersecting `rect` with any existing native clip. Coordinates are relative to the current SDL viewport and follow SDL's render scale and logical presentation. The drawing transform does not affect the rectangle.
+
+Width and height must be nonnegative. A zero-area clip hides drawing until the scope ends.
+
+#### Error Cases
+
+At most 32 clipping scopes may be active. Negative dimensions, exceeding the nesting limit or changing render targets inside a scope is a programming error. Failure to apply the native clip reports a diagnostic and exits.
+
+### clip_end
+
+```odin
+clip_end()
+```
+
+Restores the rectangle and enabled state saved by the matching `clip_begin`, including a clip established through direct SDL calls. It does not restore viewport or render-scale changes.
+
+#### Error Cases
+
+Calling without an active scope, or while a different render target is selected, is a programming error. Failure to restore the native clip reports a diagnostic and exits.
+
+## Shape Drawing
+
+### draw_rect
+
+```odin
+draw_rect(rect: sdl.FRect, rotation: f32 = 0, origin: [2]f32 = 0)
+```
+
+Draws a filled rectangle using the current drawing color, blend mode and transform. `rect.w` and `rect.h` give its dimensions; `rect.x` and `rect.y` place the specified origin. Rotation is in radians.
+
+Origin is a fraction of the rectangle's size: `0` places its top-left at `{rect.x, rect.y}`, while `0.5` places its center there. A scalar origin applies to both axes.
+
+```odin
+gd.draw_rect({20, 30, 100, 40})
+gd.draw_rect(bounds)
+gd.draw_rect({320, 180, 100, 40}, angle, 0.5)
+```
+
+Zero dimensions draw nothing. Negative dimensions extend along the corresponding negative local axis.
 
 ## Texture Drawing
 
@@ -204,7 +366,7 @@ Draws a rectangular region of a texture at `pos`. `src` is a rectangle in whole 
 render_clear(color: sdl.Color)
 ```
 
-Clears the entire current render target to `color`, independently of the current transform and tint.
+Clears the entire current render target to `color`, independently of clipping, the current transform and tint.
 
 ### render_present
 
@@ -212,4 +374,4 @@ Clears the entire current render target to `color`, independently of the current
 render_present()
 ```
 
-Presents the rendered frame in the window. Call after drawing the frame; this is separate from `update`.
+Presents the rendered frame in the window. Restore the window target first with `set_render_target(nil)`. Call after drawing the frame; this is separate from `update`.

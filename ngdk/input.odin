@@ -5,7 +5,7 @@ import "core:os"
 import sdl "vendor:sdl3"
 
 
-// Key identifiers ===============================================================================
+// Key identifiers -------------------------------------------------------------------------------
 
 // Logical keys used by the input queries.
 Keycode :: enum {
@@ -46,7 +46,7 @@ Keycode :: enum {
 }
 
 
-// State ========================================================================================
+// State ----------------------------------------------------------------------------------------
 
 @(private)
 Input := struct {
@@ -65,7 +65,7 @@ Input := struct {
 }{}
 
 
-// Native translation ============================================================================
+// Native translation ----------------------------------------------------------------------------
 
 @(private)
 keycode_from_sdl :: proc(keycode: sdl.Keycode) -> Keycode {
@@ -220,7 +220,7 @@ mouse_button_mask :: proc(button: int) -> u32 {
 }
 
 
-// Event processing ==============================================================================
+// Event processing ------------------------------------------------------------------------------
 
 @(private)
 input_handle_event :: proc(event: sdl.Event) {
@@ -274,7 +274,7 @@ input_handle_event :: proc(event: sdl.Event) {
 }
 
 
-// Keyboard queries ==============================================================================
+// Keyboard queries ------------------------------------------------------------------------------
 
 // True while key is held, as of the last update.
 key_down :: proc(key: Keycode) -> bool {
@@ -297,7 +297,7 @@ key_repeated :: proc(key: Keycode) -> bool {
 }
 
 
-// Mouse queries =================================================================================
+// Mouse queries ---------------------------------------------------------------------------------
 
 // True while button is held.
 // Buttons: 1 left, 2 right, 3 middle.
@@ -331,15 +331,13 @@ mouse_wheel_delta :: proc() -> [2]f32 {
 }
 
 
-// Text input ====================================================================================
+// Text input ------------------------------------------------------------------------------------
 
-// Start collecting UTF-8 text for text_input; returns false on failure.
-start_text_input :: proc() -> bool {
+// Start collecting UTF-8 text for text_input.
+start_text_input :: proc() {
 	if !sdl.StartTextInput(SDL_Window) {
 		fmt.eprintln("ngdk.start_text_input: could not enable text input:", sdl.GetError())
-		return false
 	}
-	return true
 }
 
 // Stop collecting text input.
