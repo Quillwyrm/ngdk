@@ -2,7 +2,7 @@
 
 Nimble Game Dev Kit (NGDK) is one Odin package in [ngdk/](../ngdk/), with one window and renderer used on the main thread. The application owns its loop, simulation and drawing order.
 
-The [API listing](<NGDK API.md>) records the public surface. [Error conventions](<error conventions.md>) describe failure handling, and [the project vision](../VISION.md) describes the intended scope.
+The [API reference](ref/api_ref.md) records the public surface. [Error conventions](<error conventions.md>) describe failure handling, and [the project vision](../VISION.md) describes the intended scope.
 
 ## Source layout
 

@@ -2,8 +2,6 @@
 
 Keyboard, mouse, mouse wheel, and committed UTF-8 text input.
 
-All procedures on this page belong to the `ngdk` package (imported as `gd` in signatures).
-
 ## Type Index
 
 * [`Keycode`](#keycode)
@@ -11,12 +9,14 @@ All procedures on this page belong to the `ngdk` package (imported as `gd` in si
 ## Procedures
 
 **Keyboard**
+
 * [`key_down`](#key_down)
 * [`key_pressed`](#key_pressed)
 * [`key_released`](#key_released)
 * [`key_repeated`](#key_repeated)
 
 **Mouse**
+
 * [`mouse_down`](#mouse_down)
 * [`mouse_pressed`](#mouse_pressed)
 * [`mouse_released`](#mouse_released)
@@ -24,6 +24,7 @@ All procedures on this page belong to the `ngdk` package (imported as `gd` in si
 * [`mouse_wheel_delta`](#mouse_wheel_delta)
 
 **Text Input**
+
 * [`start_text_input`](#start_text_input)
 * [`stop_text_input`](#stop_text_input)
 * [`text_input`](#text_input)
@@ -32,7 +33,7 @@ All procedures on this page belong to the `ngdk` package (imported as `gd` in si
 
 ### Keycode
 
-Logical keyboard identifiers used by the keyboard queries. Unknown or unmapped native keys are ignored; `UNKNOWN` is not a catch-all key event.
+Logical identifiers used by the keyboard queries. Unmapped keys are ignored.
 
 ```odin
 Keycode :: enum {
@@ -80,40 +81,34 @@ Keys are logical [`Keycode`](#keycode) values rather than physical scancodes. Pr
 ### key_down
 
 ```odin
-gd.key_down(key: Keycode) -> bool
+key_down(key: Keycode) -> bool
 ```
 
 Returns whether the logical key is held as of the last update.
 
----
-
 ### key_pressed
 
 ```odin
-gd.key_pressed(key: Keycode) -> bool
+key_pressed(key: Keycode) -> bool
 ```
 
-Returns whether a non-repeat key-down event was received during the last update. Automatic repeats do not count as presses.
-
----
+Returns whether the key was pressed during the last update, excluding automatic repeats.
 
 ### key_released
 
 ```odin
-gd.key_released(key: Keycode) -> bool
+key_released(key: Keycode) -> bool
 ```
 
-Returns whether a key-up event was received during the last update.
-
----
+Returns whether the key was released during the last update.
 
 ### key_repeated
 
 ```odin
-gd.key_repeated(key: Keycode) -> bool
+key_repeated(key: Keycode) -> bool
 ```
 
-Returns whether an automatic key-repeat event was received during the last update. Does not include the initial press.
+Returns whether the key received an automatic repeat during the last update. Does not include the initial press.
 
 ## Mouse
 
@@ -122,47 +117,39 @@ Mouse buttons are numbered 1 (left), 2 (right), 3 (middle), with support for but
 ### mouse_down
 
 ```odin
-gd.mouse_down(button: int) -> bool
+mouse_down(button: int) -> bool
 ```
 
-Returns whether the mouse button is currently held, using SDL's mouse state.
-
----
+Returns whether the mouse button is currently held.
 
 ### mouse_pressed
 
 ```odin
-gd.mouse_pressed(button: int) -> bool
+mouse_pressed(button: int) -> bool
 ```
 
-Returns whether a mouse button-down event was received during the last update.
-
----
+Returns whether the mouse button was pressed during the last update.
 
 ### mouse_released
 
 ```odin
-gd.mouse_released(button: int) -> bool
+mouse_released(button: int) -> bool
 ```
 
-Returns whether a mouse button-up event was received during the last update.
-
----
+Returns whether the mouse button was released during the last update.
 
 ### mouse_position
 
 ```odin
-gd.mouse_position() -> [2]f32
+mouse_position() -> [2]f32
 ```
 
 Returns the mouse position as `{x, y}` relative to the window. Use [`window_to_local`](graphics.md#window_to_local) to convert it to the current local drawing coordinates.
 
----
-
 ### mouse_wheel_delta
 
 ```odin
-gd.mouse_wheel_delta() -> [2]f32
+mouse_wheel_delta() -> [2]f32
 ```
 
 Returns the accumulated scroll movement during the last update as `{horizontal, vertical}`. Returns `{0, 0}` when no movement was received.
@@ -174,27 +161,27 @@ Text input is separate from key state. It collects committed UTF-8 text, not key
 ### start_text_input
 
 ```odin
-gd.start_text_input() -> bool
+start_text_input() -> bool
 ```
 
-Enables collection of committed UTF-8 text for [`text_input`](#text_input). Returns `true` on success or `false` with a diagnostic on failure.
-
----
+Enables collection of committed UTF-8 text for [`text_input`](#text_input). Returns `false` on failure.
 
 ### stop_text_input
 
 ```odin
-gd.stop_text_input()
+stop_text_input()
 ```
 
 Stops collecting text input. Does not clear text already collected during the current update interval.
 
----
-
 ### text_input
 
 ```odin
-gd.text_input() -> string
+text_input() -> string
 ```
 
-Returns the UTF-8 text collected during the last completed update, or an empty string if no text was received. The string borrows NGDK storage and is valid only until the next update or shutdown. Copy it to retain the text.
+Returns the UTF-8 text collected during the last update, or an empty string if none was received.
+
+#### Lifetime
+
+The string is borrowed until the next update or shutdown. Copy it to retain the text.
