@@ -276,25 +276,21 @@ input_handle_event :: proc(event: sdl.Event) {
 
 // Keyboard queries ==============================================================================
 
-//# key_down(key: Keycode) -> bool  
 // True while key is held, as of the last update.
 key_down :: proc(key: Keycode) -> bool {
 	return Input.key_down[key]
 }
 
-//# key_pressed(key: Keycode) -> bool  
 // True if key was pressed during the last update, excluding automatic repeats.
 key_pressed :: proc(key: Keycode) -> bool {
 	return Input.key_pressed[key]
 }
 
-//# key_released(key: Keycode) -> bool  
 // True if key was released during the last update.
 key_released :: proc(key: Keycode) -> bool {
 	return Input.key_released[key]
 }
 
-//# key_repeated(key: Keycode) -> bool  
 // True if key received an automatic repeat during the last update.
 key_repeated :: proc(key: Keycode) -> bool {
 	return Input.key_repeated[key]
@@ -303,28 +299,24 @@ key_repeated :: proc(key: Keycode) -> bool {
 
 // Mouse queries =================================================================================
 
-//# mouse_down(button: int) -> bool  
 // True while button is held.
 // Buttons: 1 left, 2 right, 3 middle.
 mouse_down :: proc(button: int) -> bool {
 	return transmute(u32)sdl.GetMouseState(nil, nil) & mouse_button_mask(button) != 0
 }
 
-//# mouse_pressed(button: int) -> bool  
 // True if button was pressed during the last update.
 // Buttons: 1 left, 2 right, 3 middle.
 mouse_pressed :: proc(button: int) -> bool {
 	return Input.mouse_pressed & mouse_button_mask(button) != 0
 }
 
-//# mouse_released(button: int) -> bool  
 // True if button was released during the last update.
 // Buttons: 1 left, 2 right, 3 middle.
 mouse_released :: proc(button: int) -> bool {
 	return Input.mouse_released & mouse_button_mask(button) != 0
 }
 
-//# mouse_position() -> [2]f32  
 // Return the mouse position relative to the window as {x, y}.
 // Use window_to_local to convert it into the current local drawing coordinates.
 mouse_position :: proc() -> [2]f32 {
@@ -333,7 +325,6 @@ mouse_position :: proc() -> [2]f32 {
 	return position
 }
 
-//# mouse_wheel_delta() -> [2]f32  
 // Return scroll movement from the last update as {horizontal, vertical}.
 mouse_wheel_delta :: proc() -> [2]f32 {
 	return Input.mouse_wheel
@@ -342,7 +333,6 @@ mouse_wheel_delta :: proc() -> [2]f32 {
 
 // Text input ====================================================================================
 
-//# start_text_input() -> bool  
 // Start collecting UTF-8 text for text_input; returns false on failure.
 start_text_input :: proc() -> bool {
 	if !sdl.StartTextInput(SDL_Window) {
@@ -352,13 +342,11 @@ start_text_input :: proc() -> bool {
 	return true
 }
 
-//# stop_text_input()  
 // Stop collecting text input.
 stop_text_input :: proc() {
 	_ = sdl.StopTextInput(SDL_Window)
 }
 
-//# text_input() -> string  
 // Return the UTF-8 text collected during the last completed update.
 // Copy the string to keep it beyond the next update.
 text_input :: proc() -> string {

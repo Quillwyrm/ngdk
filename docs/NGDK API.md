@@ -16,6 +16,9 @@ Begin a nested coordinate space that inherits the current transform.
 **transform_end()**  
 Return to the coordinate space saved by the matching transform_begin.
 
+**transform_reset()**  
+Reset the current transform to identity without changing its saved parent.
+
 **transform_translate(offset: [2]f32)**  
 Move subsequent drawing by offset in the current coordinate space.
 
@@ -44,10 +47,10 @@ Release a texture.
 ## Texture drawing
 
 **draw_texture(texture: ^sdl.Texture, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)**  
-Draw a texture at pos using the current transform and tint.
+Draw a texture at pos using the current transform and tint. Rotation is in radians; origin is a fraction of the texture's size.
 
 **draw_texture_region(texture: ^sdl.Texture, src: sdl.Rect, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)**  
-Draw a rectangular region of texture at pos. The source rectangle is measured in texture pixels.
+Draw a rectangular region of texture at pos, with src measured in texture pixels. Rotation is in radians; origin is a fraction of the region's size.
 
 ## Clearing and presentation
 
@@ -84,18 +87,18 @@ Set additional vertical spacing between lines, before scaling.
 ## Text drawing
 
 **draw_text(text: string, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)**  
-Draw UTF-8 text at pos using the selected font.
+Draw UTF-8 text at pos using the selected font. Rotation is in radians; origin is a fraction of the complete text block's size.
 
 **draw_text_wrap(text: string, pos: [2]f32, width: f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)**  
-Draw UTF-8 text wrapped to width using the selected font. Width is measured before scaling.
+Draw UTF-8 text wrapped to a positive width before scaling, using the selected font. Rotation is in radians; origin is a fraction of the complete text block's size.
 
 ## Text measurement
 
 **measure_text(text: string, font: ^Font = nil) -> [2]f32**  
-Return the text block's width and height before scaling.
+Return the text's advance width and layout height before scaling.
 
 **measure_text_wrap(text: string, width: f32, font: ^Font = nil) -> [2]f32**  
-Return the wrapped text block's width and height before scaling.
+Return the supplied positive width and the text's layout height before scaling.
 
 **measure_text_fit(text: string, width: f32, font: ^Font = nil) -> (fit_width: f32, byte_count: int)**  
 Return the advance and UTF-8 byte count of the first line's prefix that fits width.
@@ -324,6 +327,9 @@ Update input, window events and frame timing. Return true to continue, or false 
 **delta_time() -> f32**  
 Return elapsed seconds between update starts.
 
+**request_quit()**  
+Request that update return false, unless the quit handler cancels.
+
 ## Renderer defaults
 
 **set_vsync(enabled: bool)**  
@@ -335,7 +341,7 @@ Set filtering for subsequently created textures.
 ## Handlers
 
 **set_event_handler(handler: proc(event: ^sdl.Event))**  
-Register a callback for each SDL event processed by update. Pass nil to remove the callback.
+Register a callback for each SDL event processed by update; the event is borrowed for the call. Pass nil to remove the callback.
 
 **set_quit_handler(handler: proc() -> bool)**  
 Register a callback that returns true to allow quitting or false to cancel. Pass nil to accept quit requests automatically.

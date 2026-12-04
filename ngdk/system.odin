@@ -8,13 +8,11 @@ import sdl "vendor:sdl3"
 
 // Clipboard ====================================================================================
 
-//# clipboard_has_text() -> bool  
 // True if the clipboard contains nonempty text.
 clipboard_has_text :: proc() -> bool {
 	return sdl.HasClipboardText()
 }
 
-//# clipboard_get_text(allocator: mem.Allocator = context.allocator) -> string  
 // Return a copy of the clipboard text, or an empty string if no text could be retrieved.
 // Free the result with the same allocator.
 clipboard_get_text :: proc(allocator := context.allocator) -> string {
@@ -35,7 +33,6 @@ clipboard_get_text :: proc(allocator := context.allocator) -> string {
 	return text
 }
 
-//# clipboard_set_text(text: string)  
 // Set the clipboard's text content. Empty text clears it.
 clipboard_set_text :: proc(text: string) {
 	text_c, allocation_error := strings.clone_to_cstring(text)
@@ -53,7 +50,6 @@ clipboard_set_text :: proc(text: string) {
 
 // URLs =========================================================================================
 
-//# open_url(url: string)  
 // Open a URL in the system's associated application.
 open_url :: proc(url: string) {
 	url_c, allocation_error := strings.clone_to_cstring(url)

@@ -4,7 +4,7 @@ import "core:fmt"
 import gd "../ngdk"
 
 main :: proc() {
-	gd.init("Graphics sample", {960, 640})
+	gd.init("NGDK Graphics sample", {960, 640})
 	defer gd.shutdown()
 
 	character := gd.load_texture("assets/character_yellow_front.png")

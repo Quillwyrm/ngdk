@@ -2,7 +2,6 @@ package ngdk
 
 import "core:c"
 import "core:fmt"
-import "core:math"
 import "core:mem"
 import "core:os"
 import "core:strings"
@@ -228,13 +227,15 @@ upload_glyph :: proc(font: ^Font, codepoint: rune, glyph: ^CachedGlyph) -> bool 
 		return false
 	}
 
+	dst_bytes := cast([^]u8)pixels
+	src_bytes := cast([^]u8)surface.pixels
 	for y in 0..<int(padded_height) {
-		row := mem.slice_ptr(cast(^u32)mem.ptr_offset(cast(^u8)pixels, y * int(pitch)), int(padded_width))
+		row := (cast([^]u32)&dst_bytes[y * int(pitch)])[:int(padded_width)]
 		for &pixel in row {
 			pixel = 0x00ffffff
 		}
 		if y > 0 && y <= int(surface.h) {
-			src := mem.ptr_offset(cast(^u8)surface.pixels, (y - 1) * int(surface.pitch))
+			src := &src_bytes[(y - 1) * int(surface.pitch)]
 			mem.copy(&row[1], src, int(surface.w) * size_of(u32))
 		}
 	}
@@ -494,18 +495,7 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 
 	// Lines already subtract alignment * line_width. Add alignment * block_width before placement.
 	size := [2]f32{block_width, f32(ttf.GetFontHeight(font.handle)) + f32(line_count - 1) * line_step}
-	cosine := math.cos(rotation)
-	sine   := math.sin(rotation)
-	x_axis := [2]f32{cosine, sine} * scale.x
-	y_axis := [2]f32{-sine, cosine} * scale.y
-	origin_pixels := origin * size
-	offset_pixels := pos - x_axis * origin_pixels.x - y_axis * origin_pixels.y
-	placement := matrix[3, 3]f32{
-		x_axis.x, y_axis.x, offset_pixels.x,
-		x_axis.y, y_axis.y, offset_pixels.y,
-		0,        0,        1,
-	}
-	text_to_render := Gfx.transform_stack[Gfx.transform_depth] * placement
+	text_to_render := calculate_draw_transform(pos, size, scale, rotation, origin)
 	alignment_offset := alignment * size.x
 	for &vertex in Text.vertices {
 		vertex.position = sdl.FPoint((text_to_render * [3]f32{vertex.position.x + alignment_offset, vertex.position.y, 1}).xy)
@@ -542,7 +532,6 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 
 // Public resources ===============================================================================
 
-//# load_font(path: string, size: f32) -> ^Font  
 // Load a font at size points; returns nil on failure.
 // Release it with destroy_font, or leave it for shutdown.
 load_font :: proc(path: string, size: f32) -> ^Font {
@@ -567,7 +556,6 @@ load_font :: proc(path: string, size: f32) -> ^Font {
 	return font
 }
 
-//# destroy_font(font: ^Font)  
 // Release a font and its cached glyphs.
 // If selected, restore the built-in font.
 destroy_font :: proc(font: ^Font) {
@@ -589,25 +577,21 @@ destroy_font :: proc(font: ^Font) {
 
 // Text state ===================================================================================
 
-//# set_font(font: ^Font)  
 // Select the font for drawing and for queries that omit a font. Pass nil to restore the built-in font.
 set_font :: proc(font: ^Font) {
 	Text.font = font if font != nil else Text.default_font
 }
 
-//# set_text_alignment(alignment: ttf.HorizontalAlignment)  
 // Set how lines align within a text block.
 set_text_alignment :: proc(alignment: ttf.HorizontalAlignment) {
 	Text.alignment = alignment
 }
 
-//# set_letter_spacing(spacing: f32)  
 // Set additional horizontal spacing between characters, before scaling.
 set_letter_spacing :: proc(spacing: f32) {
 	Text.letter_spacing = spacing
 }
 
-//# set_line_spacing(spacing: f32)  
 // Set additional vertical spacing between lines, before scaling.
 set_line_spacing :: proc(spacing: f32) {
 	Text.line_spacing = spacing
@@ -616,21 +600,18 @@ set_line_spacing :: proc(spacing: f32) {
 
 // Measurement ==================================================================================
 
-//# measure_text(text: string, font: ^Font = nil) -> [2]f32  
-// Return the text block's width and height before scaling.
+// Return the text's advance width and layout height before scaling.
 measure_text :: proc(text: string, font: ^Font = nil) -> [2]f32 {
 	font := font if font != nil else Text.font
 	return measure_text_block(font, text, 0)
 }
 
-//# measure_text_wrap(text: string, width: f32, font: ^Font = nil) -> [2]f32  
-// Return the wrapped text block's width and height before scaling.
+// Return the supplied positive width and the text's layout height before scaling.
 measure_text_wrap :: proc(text: string, width: f32, font: ^Font = nil) -> [2]f32 {
 	font := font if font != nil else Text.font
 	return measure_text_block(font, text, width)
 }
 
-//# measure_text_fit(text: string, width: f32, font: ^Font = nil) -> (fit_width: f32, byte_count: int)  
 // Return the advance and UTF-8 byte count of the first line's prefix that fits width.
 measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_width: f32, byte_count: int) {
 	font := font if font != nil else Text.font
@@ -670,42 +651,36 @@ measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_wi
 
 // Native font queries =============================================================================
 
-//# font_height(font: ^Font = nil) -> int  
 // Return the font's height in pixels.
 font_height :: proc(font: ^Font = nil) -> int {
 	font := font if font != nil else Text.font
 	return int(ttf.GetFontHeight(font.handle))
 }
 
-//# font_ascent(font: ^Font = nil) -> int  
 // Return the distance above the baseline in pixels.
 font_ascent :: proc(font: ^Font = nil) -> int {
 	font := font if font != nil else Text.font
 	return int(ttf.GetFontAscent(font.handle))
 }
 
-//# font_descent(font: ^Font = nil) -> int  
 // Return the distance below the baseline in pixels, normally negative.
 font_descent :: proc(font: ^Font = nil) -> int {
 	font := font if font != nil else Text.font
 	return int(ttf.GetFontDescent(font.handle))
 }
 
-//# font_line_skip(font: ^Font = nil) -> int  
 // Return the font's normal distance between text baselines, in pixels.
 font_line_skip :: proc(font: ^Font = nil) -> int {
 	font := font if font != nil else Text.font
 	return int(ttf.GetFontLineSkip(font.handle))
 }
 
-//# font_has_glyph(codepoint: rune, font: ^Font = nil) -> bool  
 // Return whether the font contains codepoint.
 font_has_glyph :: proc(codepoint: rune, font: ^Font = nil) -> bool {
 	font := font if font != nil else Text.font
 	return ttf.FontHasGlyph(font.handle, u32(codepoint))
 }
 
-//# glyph_metrics(codepoint: rune, font: ^Font = nil) -> (min_x: int, max_x: int, min_y: int, max_y: int, advance: int)  
 // Return the glyph's native bounds and horizontal advance in pixels.
 // Bounds are relative to the baseline, with Y increasing upward.
 glyph_metrics :: proc(codepoint: rune, font: ^Font = nil) -> (min_x: int, max_x: int, min_y: int, max_y: int, advance: int) {
@@ -723,15 +698,14 @@ glyph_metrics :: proc(codepoint: rune, font: ^Font = nil) -> (min_x: int, max_x:
 
 // Drawing ======================================================================================
 
-//# draw_text(text: string, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)  
 // Draw UTF-8 text at pos using the selected font.
+// Rotation is in radians; origin is a fraction of the complete text block's size.
 draw_text :: proc(text: string, #no_broadcast pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0) {
 	draw_text_block(text, pos, 0, scale, rotation, origin)
 }
 
-//# draw_text_wrap(text: string, pos: [2]f32, width: f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)  
-// Draw UTF-8 text wrapped to width using the selected font.
-// Width is measured before scaling.
+// Draw UTF-8 text wrapped to a positive width before scaling, using the selected font.
+// Rotation is in radians; origin is a fraction of the complete text block's size.
 draw_text_wrap :: proc(text: string, #no_broadcast pos: [2]f32, width: f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0) {
 	draw_text_block(text, pos, width, scale, rotation, origin)
 }

@@ -26,15 +26,35 @@ Gfx := struct {
 }{}
 
 
+// Drawing placement =============================================================================
+
+// Combine per-draw placement with the current scope.
+// current_scope * T(pos) * R(rotation) * S(scale) * T(-origin * size).
+@(private)
+calculate_draw_transform :: proc(pos, size, scale: [2]f32, rotation: f32, origin: [2]f32) -> matrix[3, 3]f32 {
+	cosine := math.cos(rotation)
+	sine   := math.sin(rotation)
+	x_axis := [2]f32{cosine, sine} * scale.x
+	y_axis := [2]f32{-sine, cosine} * scale.y
+
+	origin_pixels := origin * size
+	offset := pos - x_axis * origin_pixels.x - y_axis * origin_pixels.y
+	placement := matrix[3, 3]f32{
+		x_axis.x, y_axis.x, offset.x,
+		x_axis.y, y_axis.y, offset.y,
+		0,        0,        1,
+	}
+	return Gfx.transform_stack[Gfx.transform_depth] * placement
+}
+
+
 // Drawing state ================================================================================
 
-//# set_draw_color(color: sdl.Color)  
 // Tint subsequent drawing with color, using RGBA components from 0 to 255.
 set_draw_color :: proc(color: sdl.Color) {
 	Gfx.color = sdl.FColor(cast([4]f32)color / 255)
 }
 
-//# set_draw_blend_mode(mode: sdl.BlendMode)  
 // Set how subsequent draws blend with the pixels already drawn.
 set_draw_blend_mode :: proc(mode: sdl.BlendMode) {
 	Gfx.blend_mode = mode
@@ -46,7 +66,6 @@ set_draw_blend_mode :: proc(mode: sdl.BlendMode) {
 // Operations accumulate by postmultiplication: M = M * operation.
 // Root changes persist across frames. Balanced scopes restore the parent space.
 
-//# transform_begin()  
 // Begin a nested coordinate space that inherits the current transform.
 transform_begin :: proc() {
 	ensure(Gfx.transform_depth < MAX_TRANSFORM_DEPTH, "ngdk.transform_begin: nesting limit reached (32); check for missing transform_end calls.")
@@ -55,7 +74,6 @@ transform_begin :: proc() {
 	Gfx.transform_depth += 1
 }
 
-//# transform_end()  
 // Return to the coordinate space saved by the matching transform_begin.
 transform_end :: proc() {
 	ensure(Gfx.transform_depth > 0, "ngdk.transform_end: called without a matching transform_begin.")
@@ -63,7 +81,11 @@ transform_end :: proc() {
 	Gfx.transform_depth -= 1
 }
 
-//# transform_translate(offset: [2]f32)  
+// Reset the current transform to identity without changing its saved parent.
+transform_reset :: proc() {
+	Gfx.transform_stack[Gfx.transform_depth] = 1
+}
+
 // Move subsequent drawing by offset in the current coordinate space.
 transform_translate :: proc(#no_broadcast offset: [2]f32) {
 	translation := matrix[3, 3]f32{
@@ -75,7 +97,6 @@ transform_translate :: proc(#no_broadcast offset: [2]f32) {
 	Gfx.transform_stack[Gfx.transform_depth] *= translation
 }
 
-//# transform_rotate(angle: f32)  
 // Apply another rotation around the current origin, with angle given in radians.
 transform_rotate :: proc(angle: f32) {
 	cosine := math.cos(angle)
@@ -90,7 +111,6 @@ transform_rotate :: proc(angle: f32) {
 	Gfx.transform_stack[Gfx.transform_depth] *= rotation
 }
 
-//# transform_scale(factors: [2]f32)  
 // Multiply the current coordinate scale by factors.
 transform_scale :: proc(factors: [2]f32) {
 	scaling := matrix[3, 3]f32{
@@ -105,7 +125,6 @@ transform_scale :: proc(factors: [2]f32) {
 
 // Coordinate conversion =========================================================================
 
-//# local_to_window(point: [2]f32) -> [2]f32  
 // Convert a point from the current local coordinates to window coordinates.
 local_to_window :: proc(#no_broadcast point: [2]f32) -> [2]f32 {
 	render_point := Gfx.transform_stack[Gfx.transform_depth] * [3]f32{point.x, point.y, 1}
@@ -115,7 +134,6 @@ local_to_window :: proc(#no_broadcast point: [2]f32) -> [2]f32 {
 	return window_point
 }
 
-//# window_to_local(point: [2]f32) -> [2]f32  
 // Convert a window position, such as mouse_position(), into the current local coordinates.
 window_to_local :: proc(#no_broadcast point: [2]f32) -> [2]f32 {
 	render_point: [2]f32
@@ -127,7 +145,6 @@ window_to_local :: proc(#no_broadcast point: [2]f32) -> [2]f32 {
 
 // Texture resources ===============================================================================
 
-//# load_texture(path: string) -> ^sdl.Texture  
 // Load an image file as a texture; returns nil on failure.
 // Release it with destroy_texture, or leave it for shutdown.
 load_texture :: proc(path: string) -> ^sdl.Texture {
@@ -147,7 +164,6 @@ load_texture :: proc(path: string) -> ^sdl.Texture {
 	return texture
 }
 
-//# destroy_texture(texture: ^sdl.Texture)  
 // Release a texture.
 destroy_texture :: proc(texture: ^sdl.Texture) {
 	if texture != nil {
@@ -158,29 +174,15 @@ destroy_texture :: proc(texture: ^sdl.Texture) {
 
 // Texture drawing ===============================================================================
 
-//# draw_texture_region(texture: ^sdl.Texture, src: sdl.Rect, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)  
-// Draw a rectangular region of texture at pos.
-// The source rectangle is measured in texture pixels.
+// Draw a rectangular region of texture at pos, with src measured in texture pixels.
+// Rotation is in radians; origin is a fraction of the region's size.
 draw_texture_region :: proc(texture: ^sdl.Texture, src: sdl.Rect, #no_broadcast pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0) {
 	if texture == nil {
 		return
 	}
 
-	// Placement: T(pos) * R(rotation) * S(scale) * T(-origin * region_size).
-	cosine := math.cos(rotation)
-	sine   := math.sin(rotation)
-	x_axis := [2]f32{cosine, sine} * scale.x
-	y_axis := [2]f32{-sine, cosine} * scale.y
-
 	src_size := [2]f32{f32(src.w), f32(src.h)}
-	origin_pixels := origin * src_size
-	offset := pos - x_axis * origin_pixels.x - y_axis * origin_pixels.y
-	placement := matrix[3, 3]f32{
-		x_axis.x, y_axis.x, offset.x,
-		x_axis.y, y_axis.y, offset.y,
-		0,        0,        1,
-	}
-	region_to_render := Gfx.transform_stack[Gfx.transform_depth] * placement
+	region_to_render := calculate_draw_transform(pos, src_size, scale, rotation, origin)
 
 	// Quad: transformed corners and normalized source coordinates.
 	tl := (region_to_render * [3]f32{0, 0, 1}).xy
@@ -211,8 +213,8 @@ draw_texture_region :: proc(texture: ^sdl.Texture, src: sdl.Rect, #no_broadcast 
 	}
 }
 
-//# draw_texture(texture: ^sdl.Texture, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)  
 // Draw a texture at pos using the current transform and tint.
+// Rotation is in radians; origin is a fraction of the texture's size.
 draw_texture :: proc(texture: ^sdl.Texture, #no_broadcast pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0) {
 	if texture == nil {
 		return
@@ -224,7 +226,6 @@ draw_texture :: proc(texture: ^sdl.Texture, #no_broadcast pos: [2]f32, scale: [2
 
 // Clearing and presentation =====================================================================
 
-//# render_clear(color: sdl.Color)  
 // Clear the entire current drawing target to color.
 render_clear :: proc(color: sdl.Color) {
 	_ = sdl.SetRenderDrawColor(SDL_Renderer, expand_values(color))
@@ -233,7 +234,6 @@ render_clear :: proc(color: sdl.Color) {
 	}
 }
 
-//# render_present()  
 // Display the rendered frame in the window.
 render_present :: proc() {
 	_ = sdl.RenderPresent(SDL_Renderer)

@@ -21,6 +21,7 @@ SDL_Renderer: ^sdl.Renderer
 
 @(private)
 Runtime := struct {
+	quit_requested: bool,
 	quit_accepted:  bool,
 	last_update_ns: Maybe(u64),
 	delta_time:     f32,
@@ -32,7 +33,6 @@ Runtime := struct {
 
 // Diagnostics ===================================================================================
 
-//# get_error() -> string  
 // Return the current error message.
 // Copy the string to retain it across later calls.
 get_error :: proc() -> string {
@@ -42,13 +42,11 @@ get_error :: proc() -> string {
 
 // Renderer settings =============================================================================
 
-//# set_vsync(enabled: bool)  
 // Enable or disable synchronization with the display's refresh rate (VSync).
 set_vsync :: proc(enabled: bool) {
 	_ = sdl.SetRenderVSync(SDL_Renderer, 1 if enabled else 0)
 }
 
-//# set_default_texture_filter(mode: sdl.ScaleMode)  
 // Set filtering for subsequently created textures.
 set_default_texture_filter :: proc(mode: sdl.ScaleMode) {
 	_ = sdl.SetDefaultTextureScaleMode(SDL_Renderer, mode)
@@ -57,14 +55,12 @@ set_default_texture_filter :: proc(mode: sdl.ScaleMode) {
 
 // Handlers ======================================================================================
 
-//# set_event_handler(handler: proc(event: ^sdl.Event))  
-// Register a callback for each SDL event processed by update.
+// Register a callback for each SDL event processed by update; the event is borrowed for the call.
 // Pass nil to remove the callback.
 set_event_handler :: proc(handler: proc(event: ^sdl.Event)) {
 	Runtime.event_handler = handler
 }
 
-//# set_quit_handler(handler: proc() -> bool)  
 // Register a callback that returns true to allow quitting or false to cancel.
 // Pass nil to accept quit requests automatically.
 set_quit_handler :: proc(handler: proc() -> bool) {
@@ -74,13 +70,16 @@ set_quit_handler :: proc(handler: proc() -> bool) {
 
 // Frame coordination ============================================================================
 
-//# delta_time() -> f32  
 // Return elapsed seconds between update starts.
 delta_time :: proc() -> f32 {
 	return Runtime.delta_time
 }
 
-//# update() -> bool  
+// Request that update return false, unless the quit handler cancels.
+request_quit :: proc() {
+	Runtime.quit_requested = true
+}
+
 // Update input, window events and frame timing.
 // Return true to continue, or false when quitting.
 update :: proc() -> bool {
@@ -111,15 +110,14 @@ update :: proc() -> bool {
 	Window.restored     = false
 
 	// Process and forward events, combining quit requests for this update.
-	quit_requested: bool
 	event: sdl.Event
 	for sdl.PollEvent(&event) {
 		#partial switch event.type {
 		case .QUIT:
-			quit_requested = true
+			Runtime.quit_requested = true
 		case .WINDOW_CLOSE_REQUESTED:
 			if event.window.windowID == sdl.GetWindowID(SDL_Window) {
-				quit_requested = true
+				Runtime.quit_requested = true
 			}
 		}
 
@@ -134,7 +132,8 @@ update :: proc() -> bool {
 	}
 
 	// Decide once, after the interval's state is complete.
-	if quit_requested {
+	if Runtime.quit_requested {
+		Runtime.quit_requested = false
 		if Runtime.quit_handler == nil || Runtime.quit_handler() {
 			Runtime.quit_accepted = true
 		}
@@ -146,7 +145,6 @@ update :: proc() -> bool {
 
 // Lifetime ======================================================================================
 
-//# init(title: string, window_size: [2]int, window_flags: sdl.WindowFlags = {})  
 // Open a window and initialize drawing, text, input and timing.
 // Exit if initialization fails.
 init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl.WindowFlags = {}) {
@@ -211,7 +209,6 @@ init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl
 	Text.font = Text.default_font
 }
 
-//# shutdown()  
 // Close the window, release owned resources and shut down SDL.
 shutdown :: proc() {
 	if SDL_Renderer == nil {
