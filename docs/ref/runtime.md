@@ -73,7 +73,7 @@ The allocator defaults to the caller's `context.allocator` and is retained for i
 
 #### Error Cases
 
-Failure of essential window, renderer or font setup reports a diagnostic and exits with status 1. A failed initial resize reports and continues with the actual dimensions. Calling `init` while already initialized is a programming error.
+Failure of essential window, renderer or font setup reports a diagnostic and exits with status 1. A failed initial resize reports and continues with the actual dimensions. Gamepad setup failure reports and leaves controller slots empty; keyboard and mouse input remain available. Calling `init` while already initialized is a programming error.
 
 ### shutdown
 

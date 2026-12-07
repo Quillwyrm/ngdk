@@ -11,6 +11,7 @@ Nimble Game Dev Kit (NGDK) is a single Odin package for native 2D game and tool 
 ## Input
 
 - [input](input.md) - Logical keyboard keys, mouse buttons and movement, wheel deltas, and text input.
+- [gamepad](gamepad.md) - Controller slots, button input, sticks, triggers, identification, and rumble.
 
 ## Graphics
 
@@ -19,7 +20,7 @@ Nimble Game Dev Kit (NGDK) is a single Odin package for native 2D game and tool 
 
 ## Conventions
 
-All pages describe the `ngdk` package, grouped by functionality. `Color` and `Texture` alias native SDL types; `Font` and `Keycode` are package types. `sdl`, `ttf` and `mem` refer to `vendor:sdl3`, `vendor:sdl3/ttf` and `core:mem`, respectively. Examples use `gd` as the import alias.
+All pages describe the `ngdk` package, grouped by functionality. `Color`, `Texture`, `GamepadButton`, `GamepadButtonLabel` and `GamepadType` alias native SDL types; `Font`, `Keycode` and `GamepadSide` are package types. `sdl`, `ttf` and `mem` refer to `vendor:sdl3`, `vendor:sdl3/ttf` and `core:mem`, respectively. Examples use `gd` as the import alias.
 
 Use the API on the main thread, with one window and renderer. Call `init` before using it and `shutdown` when finished.
 

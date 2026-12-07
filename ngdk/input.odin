@@ -59,6 +59,17 @@ Input := struct {
 	mouse_released: u32,
 	mouse_wheel:    [2]f32,
 
+	pad_deadzone: f32,
+	gamepads: [MAX_GAMEPADS]struct {
+		handle: ^sdl.Gamepad,
+
+		pressed:  bit_set[GamepadButton],
+		released: bit_set[GamepadButton],
+
+		triggers:          [GamepadSide]f32,
+		previous_triggers: [GamepadSide]f32,
+	},
+
 	// Capacity and the initialization allocator persist; used bytes belong to the current update.
 	text_buffer: [dynamic]u8,
 }{}
@@ -260,6 +271,27 @@ input_handle_event :: proc(event: sdl.Event) {
 
 	case .MOUSE_WHEEL:
 		Input.mouse_wheel += {event.wheel.x, event.wheel.y}
+
+	case .GAMEPAD_ADDED:
+		open_gamepad(event.gdevice.which)
+
+	case .GAMEPAD_REMOVED:
+		slot, tracked := find_gamepad_slot(event.gdevice.which).(int)
+		if tracked {
+			sdl.CloseGamepad(Input.gamepads[slot].handle)
+			Input.gamepads[slot] = {}
+		}
+
+	case .GAMEPAD_BUTTON_DOWN, .GAMEPAD_BUTTON_UP:
+		slot, tracked := find_gamepad_slot(event.gbutton.which).(int)
+		if tracked {
+			button := GamepadButton(event.gbutton.button)
+			if event.type == .GAMEPAD_BUTTON_DOWN {
+				Input.gamepads[slot].pressed += {button}
+			} else {
+				Input.gamepads[slot].released += {button}
+			}
+		}
 
 	case .TEXT_INPUT:
 		if sdl.TextInputActive(SDL_Window) {

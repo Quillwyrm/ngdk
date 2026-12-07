@@ -120,6 +120,12 @@ update :: proc() -> bool {
 	Input.mouse_released = 0
 	Input.mouse_wheel    = {}
 
+	for &gamepad in Input.gamepads {
+		gamepad.pressed  = {}
+		gamepad.released = {}
+		gamepad.previous_triggers = gamepad.triggers
+	}
+
 	clear(&Input.text_buffer)
 
 	Window.moved        = false
@@ -149,6 +155,14 @@ update :: proc() -> bool {
 		input_handle_event(event)
 		if Runtime.event_handler != nil {
 			Runtime.event_handler(&event)
+		}
+	}
+
+	// Sample triggers after all connection events, preserving each device's previous sample.
+	for &gamepad in Input.gamepads {
+		if gamepad.handle != nil {
+			gamepad.triggers[.LEFT]  = f32(sdl.GetGamepadAxis(gamepad.handle, .LEFT_TRIGGER)) / 32767
+			gamepad.triggers[.RIGHT] = f32(sdl.GetGamepadAxis(gamepad.handle, .RIGHT_TRIGGER)) / 32767
 		}
 	}
 
@@ -189,8 +203,26 @@ init :: proc(title: string, #no_broadcast window_size: [2]i32, window_flags: sdl
 
 	Window = {auto_dpi = true, dpi_scale = 1}
 
-	Input = {}
+	Input = {pad_deadzone = 0.2}
 	Input.text_buffer = make([dynamic]u8, Runtime.allocator)
+
+	// Gamepad support is optional; a failure leaves keyboard and mouse input available.
+	if !sdl.Init({.GAMEPAD}) {
+		report_error("could not initialize gamepad input: %s", sdl.GetError())
+	} else {
+		sdl.SetGamepadEventsEnabled(true)
+
+		count: c.int
+		ids := sdl.GetGamepads(&count)
+		if ids == nil {
+			report_error("could not list connected gamepads: %s", sdl.GetError())
+		} else {
+			for id in ids[:count] {
+				open_gamepad(id)
+			}
+			sdl.free(rawptr(ids))
+		}
+	}
 
 	Gfx = {}
 	Gfx.color      = {1, 1, 1, 1}
@@ -258,8 +290,13 @@ shutdown :: proc() {
 	Text = {}
 	ttf.Quit()
 
+	for gamepad in Input.gamepads {
+		if gamepad.handle != nil {
+			sdl.CloseGamepad(gamepad.handle)
+		}
+	}
 	delete(Input.text_buffer)
-	Input.text_buffer = {}
+	Input = {}
 
 	for cursor in Window.system_cursors {
 		sdl.DestroyCursor(cursor)

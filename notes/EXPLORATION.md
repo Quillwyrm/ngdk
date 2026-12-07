@@ -9,7 +9,7 @@ Open research topics, not implementation commitments. The [implementation overvi
 
 ## Input and event processing
 
-Gamepad input remains unexplored. Its resource model and public operations have not been selected.
+Gamepad input is implemented with stable controller slots, button transitions, normalized analog input and rumble. See the [gamepad reference](../docs/ref/gamepad.md) for the current surface.
 
 ## Frame coordination and timing
 
@@ -40,3 +40,17 @@ Persistent data layouts and procedure pointers into unloaded code constrain what
 GUI, grids and pathfinding were discussed as possible additions. A GUI could consume the core drawing and input facilities. Grid and pathfinding facilities may have independent utility without a multimedia environment.
 
 Assess their boundaries when their actual data and dependencies are known. The single core package does not establish a universal taxonomy for every future facility.
+
+
+
+discussion with connor abotu bmp fots:
+
+oh also using the bmp way u get more consistant measurment and shit i get you
+i may do some bmp font abstraction like; load_bmp_font(path, size, chars_string) draw_text_bmp(text, pos, ..)
+where chars_string is like, literally string of the codepage/chars in order the atlas has them
+interested?
+Crombus — 7:55 PM
+yeah that could be cool.
+Quillwyrm — 7:55 PM
+you still might do single calls to draw text for glyphs depending on ur rendering setup but yeah, could still be cool
+generally usefull regardless of ur situation i guess
