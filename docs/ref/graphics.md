@@ -2,12 +2,18 @@
 
 Textures, rectangles, render targets, clipping, drawing state, transforms, coordinate conversion, and frame presentation.
 
+## Type Index
+
+* [`Color`](#color)
+* [`Texture`](#texture)
+
 ## Procedures
 
 **Drawing State**
 
 * [`set_draw_color`](#set_draw_color)
 * [`set_draw_blend_mode`](#set_draw_blend_mode)
+* [`set_pixel_snapping`](#set_pixel_snapping)
 
 **Transforms**
 
@@ -54,6 +60,24 @@ Textures, rectangles, render targets, clipping, drawing state, transforms, coord
 * [`render_clear`](#render_clear)
 * [`render_present`](#render_present)
 
+## Types
+
+### Color
+
+```odin
+Color :: sdl.Color
+```
+
+A native SDL RGBA color with components from 0 to 255. Use `gd.Color` in application declarations.
+
+### Texture
+
+```odin
+Texture :: sdl.Texture
+```
+
+A native SDL texture. Resource operations use `^Texture`; pointers can also be passed directly to SDL.
+
 ## Drawing State
 
 Drawing color and blend mode apply to rectangles, textures and [text drawing](text.md#text-drawing) and persist until changed. The initial color is opaque white; the initial blend mode is `sdl.BLENDMODE_BLEND`.
@@ -61,7 +85,7 @@ Drawing color and blend mode apply to rectangles, textures and [text drawing](te
 ### set_draw_color
 
 ```odin
-set_draw_color(color: sdl.Color)
+set_draw_color(color: Color)
 ```
 
 Sets the fill color for rectangles and the tint for texture and text draws, with RGBA components from 0 to 255. Native texture color and alpha modulation do not affect these draws.
@@ -76,9 +100,26 @@ Sets blending for subsequent rectangle, texture and text draws. Drawing applies 
 
 Custom blend modes depend on renderer support. If applying the mode fails, drawing reports a diagnostic and stops that draw.
 
+### set_pixel_snapping
+
+```odin
+set_pixel_snapping(enabled: bool)
+```
+
+Enables pixel snapping for rectangle, texture and text drawing. Disabled initially. Text also has a [separate setting](text.md#set_text_pixel_snapping), enabled initially; text snaps when either setting is enabled.
+
+Snaps each texture or rectangle's transformed local top-left to the active target's physical pixel grid, after applying its origin and transforms. Text snaps each line independently. Application positions, dimensions and transforms are preserved. Coordinate conversions continue to use the unsnapped transform.
+
+Snapping applies under rotation and scaling, but does not make arbitrary transformed geometry pixel-perfect. Filtering remains independent. For pixel-art placement:
+
+```odin
+gd.set_default_texture_filter(.NEAREST)
+gd.set_pixel_snapping(true)
+```
+
 ## Transforms
 
-Translation, rotation and scaling accumulate in the current coordinate space, so order matters. Root changes persist across frames. A scope saves only the transform; color, blend mode and font settings are independent.
+Translation, rotation and scaling accumulate in the current coordinate space, so order matters. Root changes persist across frames. A scope saves only the transform; color, blend mode, snapping and font settings are independent.
 
 Translating before scaling keeps the local origin at `{320, 180}` in the parent space and draws at twice the scale:
 
@@ -148,7 +189,7 @@ Multiplies the current coordinate scale by `factors`. A scalar applies uniform s
 
 ## Coordinate Conversion
 
-These conversions include both the current transform and SDL's drawing-to-window mapping. Window coordinates match those returned by [`mouse_position`](input.md#mouse_position).
+These conversions include both the current transform and SDL's drawing-to-window mapping. Window coordinates match [`window_size`](window.md#window_size) and [`mouse_position`](input.md#mouse_position): DPI-independent units by default, or physical pixels when automatic DPI handling is disabled.
 
 They do not account for where a render-target texture is later drawn in the window.
 
@@ -175,8 +216,8 @@ Textures are native SDL resources associated with [`SDL_Renderer`](runtime.md#sd
 ### load_texture
 
 ```odin
-load_texture(path: string) -> ^sdl.Texture
-load_texture(data: []u8) -> ^sdl.Texture
+load_texture(path: string) -> ^Texture
+load_texture(data: []u8) -> ^Texture
 ```
 
 Loads an image file or encoded image bytes using the current [default texture filter](runtime.md#set_default_texture_filter). Returns `nil` on failure. Release it early with [`destroy_texture`](#destroy_texture), or leave it for shutdown.
@@ -190,7 +231,7 @@ texture := gd.load_texture(#load("assets/player.png"))
 ### create_texture
 
 ```odin
-create_texture(size: [2]int) -> ^sdl.Texture
+create_texture(size: [2]i32) -> ^Texture
 ```
 
 Creates an `RGBA32` texture for pixel uploads, using the current default texture filter. `size` is `{width, height}` in whole pixels. Returns `nil` on failure.
@@ -200,7 +241,7 @@ Initial pixels are undefined. Upload the required pixels before drawing the text
 ### update_texture
 
 ```odin
-update_texture(texture: ^sdl.Texture, pixels: []sdl.Color, region: Maybe(sdl.Rect) = nil)
+update_texture(texture: ^Texture, pixels: []Color, region: Maybe(sdl.Rect) = nil)
 ```
 
 Uploads tightly packed RGBA pixels. Omitting `region` updates the full texture; a supplied rectangle selects the destination region in whole texture pixels.
@@ -224,7 +265,7 @@ An incompatible format, insufficient pixels, an out-of-bounds region, negative r
 ### destroy_texture
 
 ```odin
-destroy_texture(texture: ^sdl.Texture)
+destroy_texture(texture: ^Texture)
 ```
 
 Releases a texture. Passing `nil` has no effect. Do not use the pointer after destruction.
@@ -236,17 +277,19 @@ Render targets are native textures that can receive texture and text drawing. Th
 ### create_render_target
 
 ```odin
-create_render_target(size: [2]int) -> ^sdl.Texture
+create_render_target(size: [2]i32) -> ^Texture
 ```
 
 Creates an `RGBA32` render target using the current default texture filter. `size` is `{width, height}` in whole pixels. Returns `nil` on failure.
 
 Initial pixels are undefined. Select and clear the target, or draw every required pixel, before sampling it. Release it with `destroy_texture`, or leave it for shutdown.
 
+Target dimensions remain texture pixels regardless of window DPI. Use [`window_pixel_size`](window.md#window_pixel_size) when the target should match the window's full pixel resolution.
+
 ### set_render_target
 
 ```odin
-set_render_target(texture: ^sdl.Texture)
+set_render_target(texture: ^Texture)
 ```
 
 Directs subsequent drawing to a render-target texture. Pass `nil` to draw to the window. Transform, tint, blend mode and text settings remain in effect. Each target has its own native viewport, scale, logical presentation and clip state.
@@ -256,7 +299,7 @@ End active clipping scopes before selecting a different target. Native target-se
 To save and restore the native target:
 
 ```odin
-previous_target, _ := sdl.GetRenderTarget(gd.SDL_Renderer).(^sdl.Texture)
+previous_target, _ := sdl.GetRenderTarget(gd.SDL_Renderer).(^gd.Texture)
 gd.set_render_target(target)
 // Draw into target.
 gd.set_render_target(previous_target)
@@ -339,7 +382,7 @@ Draws use the current transform, tint and blend mode. `pos` is a two-component p
 ### draw_texture
 
 ```odin
-draw_texture(texture: ^sdl.Texture, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)
+draw_texture(texture: ^Texture, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)
 ```
 
 Draws the full texture at `pos`. A `nil` texture is ignored.
@@ -353,7 +396,7 @@ gd.draw_texture(texture, pos, 2, origin = 0.5)
 ### draw_texture_region
 
 ```odin
-draw_texture_region(texture: ^sdl.Texture, src: sdl.Rect, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)
+draw_texture_region(texture: ^Texture, src: sdl.Rect, pos: [2]f32, scale: [2]f32 = 1, rotation: f32 = 0, origin: [2]f32 = 0)
 ```
 
 Draws a rectangular region of a texture at `pos`. `src` is a rectangle in whole texture pixels. Scale and origin are relative to the source region's size. A `nil` texture is ignored.
@@ -363,7 +406,7 @@ Draws a rectangular region of a texture at `pos`. `src` is a rectangle in whole 
 ### render_clear
 
 ```odin
-render_clear(color: sdl.Color)
+render_clear(color: Color)
 ```
 
 Clears the entire current render target to `color`, independently of clipping, the current transform and tint.

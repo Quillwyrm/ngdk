@@ -1,6 +1,12 @@
 # HiDPI support
 
-Implementation proposal based on `hdp disc.pdf`, `dpis.pdf` and the subsequent decisions about monitor transitions, fractional scaling, public queries and failure handling. This describes proposed work, not implemented behavior.
+Implementation proposal based on `hdp disc.pdf`, `dpis.pdf` and the subsequent decisions about monitor transitions, fractional scaling, public queries and failure handling.
+
+**Status:** implemented in `ngdk/`. The maintained public API is described in the [reference](../../docs/ref/api_ref.md). Retina, fractional scaling and monitor transitions still require hardware validation.
+
+The later [integer window-size request refinement](WINDOW_SIZE_REQUESTS.md) supersedes the floating-point `init` and `set_window_size` parameters described below. The [fixed-width refinement](TEXT_PIXELS_AND_INTEGER_WIDTHS.md) further establishes `[2]i32` for these requests and native dimension/position APIs. Fractional size queries and the DPI conversion rules remain in effect.
+
+That refinement also supersedes the normalized glyph cache described below: cached metrics and private text geometry now use font pixels. Public metrics and measurements remain in drawing units.
 
 The current [source](../../ngdk/), [AGENTS.md](../../AGENTS.md), [error conventions](../../docs/error%20conventions.md) and [review checklist](../../docs/review%20checklist.md) govern the implementation. Choices introduced here are collected in the final inference list.
 

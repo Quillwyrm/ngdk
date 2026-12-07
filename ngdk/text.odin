@@ -18,17 +18,19 @@ MISSING_GLYPH_KEY :: rune(-1)
 
 @(private)
 CachedGlyph :: struct {
-	min_x, max_x: c.int,
-	min_y, max_y: c.int,
-	advance:      c.int,
+	// Cached metrics and untransformed text geometry use font pixels.
+	min_x, max_x: i32,
+	min_y, max_y: i32,
+	advance:      i32,
 
-	texture: ^sdl.Texture,
+	texture: ^Texture,
 	src:     sdl.Rect,
 }
 
-// A fixed-size font with cached glyph metrics and images.
+// A font loaded at a fixed nominal size, with cached glyph metrics and images.
 Font :: struct {
 	handle: ^ttf.Font,
+	size:   f32,
 
 	// Memory-loaded fonts own the stream and bytes borrowed by the native font.
 	source_io:    ^sdl.IOStream,
@@ -37,7 +39,7 @@ Font :: struct {
 	glyphs: map[rune]CachedGlyph,
 
 	atlases: [dynamic]struct {
-		texture:    ^sdl.Texture,
+		texture:    ^Texture,
 		cursor:     [2]c.int,
 		row_height: c.int,
 	},
@@ -58,11 +60,18 @@ Text := struct {
 	alignment:      ttf.HorizontalAlignment,
 	letter_spacing: f32,
 	line_spacing:   f32,
+	pixel_snapping: bool,
 
 	// Four vertices per quad-texture entry. Indices retain a reusable initialized prefix across draws.
 	vertices:      [dynamic]sdl.Vertex,
-	quad_textures: [dynamic]^sdl.Texture,
+	quad_textures: [dynamic]^Texture,
 	indices:       [dynamic]c.int,
+
+	// Keep line boundaries and layout origins until the complete block can be placed.
+	lines: [dynamic]struct {
+		vertex_end: int,
+		pos:        [2]f32,
+	},
 }{}
 
 
@@ -89,7 +98,7 @@ font_release :: proc(font: ^Font) {
 // Take ownership of the native font and any supplied source storage on success or failure.
 // Register it for shutdown only after its storage and settings are ready.
 @(private)
-font_create :: proc(handle: ^ttf.Font, source_io: ^sdl.IOStream = nil, source_bytes: []u8 = nil) -> ^Font {
+font_create :: proc(handle: ^ttf.Font, size: f32, source_io: ^sdl.IOStream = nil, source_bytes: []u8 = nil) -> ^Font {
 	font, allocation_error := new(Font, Runtime.allocator)
 	if allocation_error != nil {
 		ttf.CloseFont(handle)
@@ -104,6 +113,7 @@ font_create :: proc(handle: ^ttf.Font, source_io: ^sdl.IOStream = nil, source_by
 	}
 
 	font.handle       = handle
+	font.size         = size
 	font.source_io    = source_io
 	font.source_bytes = source_bytes
 
@@ -120,6 +130,23 @@ font_create :: proc(handle: ^ttf.Font, source_io: ^sdl.IOStream = nil, source_by
 		return nil
 	}
 	return font
+}
+
+// Resize native fonts and discard glyphs acquired at the previous display scale.
+@(private)
+resize_fonts_for_dpi :: proc(scale: f32) {
+	for font in Text.fonts {
+		if !ttf.SetFontSize(font.handle, font.size * scale) {
+			fmt.eprintfln("ngdk: could not resize a size-%g font for display scale %g: %s", font.size, scale, sdl.GetError())
+			os.exit(1)
+		}
+
+		for atlas in font.atlases {
+			sdl.DestroyTexture(atlas.texture)
+		}
+		clear(&font.atlases)
+		clear(&font.glyphs)
+	}
 }
 
 
@@ -268,28 +295,30 @@ upload_glyph :: proc(font: ^Font, codepoint: rune, glyph: ^CachedGlyph) -> bool 
 
 // Character spacing -----------------------------------------------------------------------------
 
-// Return the adjustment before the current character: kerning plus additional letter spacing.
+// Return the adjustment in font pixels before the current character: kerning plus additional spacing.
 // The first character has no gap; tab boundaries use only the additional spacing.
 @(private)
 glyph_gap :: proc(font: ^Font, previous, current: rune) -> f32 {
 	if previous == 0 {
 		return 0
 	}
+
+	letter_spacing := Text.letter_spacing * Window.dpi_scale
 	if previous == '\t' || current == '\t' {
-		return Text.letter_spacing
+		return letter_spacing
 	}
 
 	// Native failure leaves a zero correction; optional kerning does not stop layout.
 	kerning: c.int
 	_ = ttf.GetGlyphKerning(font.handle, u32(previous), u32(current), &kerning)
-	return f32(kerning) + Text.letter_spacing
+	return f32(kerning) + letter_spacing
 }
 
 
 // Line planning --------------------------------------------------------------------------------
 
-// Find one line's accepted UTF-8 byte range and advance; zero wrap_width disables automatic wrapping.
-// Return the next line's byte offset, including len(text) for a trailing blank line; -1 ends the block.
+// Find one line's accepted UTF-8 byte range and advance in font pixels; wrap_width uses drawing units.
+// Zero disables wrapping. The next offset can be len(text) for a trailing blank line; -1 ends the block.
 // Only metrics are acquired here. Return false after a reported acquisition failure.
 @(private)
 find_text_line :: proc(font: ^Font, text: string, start_offset: int, wrap_width: f32) -> (end_offset: int, next_offset: int, width: f32, success: bool) {
@@ -354,7 +383,8 @@ find_text_line :: proc(font: ^Font, text: string, start_offset: int, wrap_width:
 
 		// Move the unfinished word to the next line, or split it when no separator is available.
 		// The first content glyph is accepted even if it exceeds the width.
-		if !separator && next_pen_x > wrap_width && end_offset > start_offset {
+		// Compare in drawing units so measured widths remain exact fits.
+		if !separator && next_pen_x / Window.dpi_scale > wrap_width && end_offset > start_offset {
 			if wrap_restart_offset >= 0 {
 				return wrap_end_offset, wrap_restart_offset, wrap_line_width, true
 			}
@@ -385,15 +415,15 @@ find_text_line :: proc(font: ^Font, text: string, start_offset: int, wrap_width:
 
 // Block measurement ----------------------------------------------------------------------------
 
-// Aggregate the planned lines into unscaled block dimensions, without creating drawing geometry.
+// Plan in font pixels, then return unscaled drawing dimensions without creating geometry.
 // Wrapped blocks keep the supplied width. A reported metrics failure returns zero dimensions.
 @(private)
 measure_text_block :: proc(font: ^Font, text: string, wrap_width: f32) -> [2]f32 {
-	block_width := wrap_width
 	if len(text) == 0 {
-		return {block_width, 0}
+		return {wrap_width, 0}
 	}
 
+	block_width: f32
 	offset := 0
 	line_count := 0
 	for offset >= 0 {
@@ -412,12 +442,16 @@ measure_text_block :: proc(font: ^Font, text: string, wrap_width: f32) -> [2]f32
 		offset = next_offset
 	}
 
-	line_step := f32(ttf.GetFontLineSkip(font.handle)) + Text.line_spacing
-	return {block_width, f32(ttf.GetFontHeight(font.handle)) + f32(line_count - 1) * line_step}
+	line_step := f32(ttf.GetFontLineSkip(font.handle)) + Text.line_spacing * Window.dpi_scale
+	height := (f32(ttf.GetFontHeight(font.handle)) + f32(line_count - 1) * line_step) / Window.dpi_scale
+	if wrap_width != 0 {
+		return {wrap_width, height}
+	}
+	return {block_width / Window.dpi_scale, height}
 }
 
 
-// Drawing --------------------------------------------------------------------------------------
+// Text geometry --------------------------------------------------------------------------------
 
 // Plan each line before building its glyphs, then place the block and submit texture runs in source order.
 // Geometry remains unsubmitted until the complete block is ready; acquisition failure abandons this draw.
@@ -425,15 +459,17 @@ measure_text_block :: proc(font: ^Font, text: string, wrap_width: f32) -> [2]f32
 draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f32, rotation: f32, origin: [2]f32) {
 	clear(&Text.vertices)
 	clear(&Text.quad_textures)
+	clear(&Text.lines)
 	if len(text) == 0 {
 		return
 	}
 
 	font := Text.font
 	ascent := f32(ttf.GetFontAscent(font.handle))
-	line_step := f32(ttf.GetFontLineSkip(font.handle)) + Text.line_spacing
-	alignment := f32(Text.alignment) * 0.5
-	block_width := wrap_width
+	line_step := f32(ttf.GetFontLineSkip(font.handle)) + Text.line_spacing * Window.dpi_scale
+	alignment_factor := f32(Text.alignment) * 0.5
+	block_width := wrap_width * Window.dpi_scale
+	pixel_snapping := Gfx.pixel_snapping || Text.pixel_snapping
 
 	offset := 0
 	line_count := 0
@@ -443,9 +479,9 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 			return
 		}
 
-		// Build the accepted source range using this line's baseline and alignment.
-		baseline := ascent + f32(line_count) * line_step
-		line_alignment_offset := alignment * line_width
+		// Build the accepted source range relative to this line's aligned layout origin.
+		line_pos := [2]f32{-alignment_factor * line_width, f32(line_count) * line_step}
+		baseline := ascent + line_pos.y
 		pen_x: f32
 		previous: rune
 		for offset < end_offset {
@@ -467,21 +503,22 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 			}
 
 			// Native bearings place the image relative to the pen and this line's baseline.
+			// Include the transparent atlas border so filtering does not cut off the softened edges.
 			if glyph.texture != nil {
-				x := glyph_x + f32(glyph.min_x)
-				y := baseline - f32(glyph.max_y)
-				w := f32(glyph.src.w)
-				h := f32(glyph.src.h)
-				u0 := f32(glyph.src.x) / f32(glyph.texture.w)
-				v0 := f32(glyph.src.y) / f32(glyph.texture.h)
-				u1 := f32(glyph.src.x + glyph.src.w) / f32(glyph.texture.w)
-				v1 := f32(glyph.src.y + glyph.src.h) / f32(glyph.texture.h)
+				x := glyph_x + f32(glyph.min_x) - 1
+				y := baseline - f32(glyph.max_y) - 1
+				w := f32(glyph.src.w + 2)
+				h := f32(glyph.src.h + 2)
+				u0 := f32(glyph.src.x - 1) / f32(glyph.texture.w)
+				v0 := f32(glyph.src.y - 1) / f32(glyph.texture.h)
+				u1 := f32(glyph.src.x + glyph.src.w + 1) / f32(glyph.texture.w)
+				v1 := f32(glyph.src.y + glyph.src.h + 1) / f32(glyph.texture.h)
 
 				quad := [4]sdl.Vertex{
-					{position = {x - line_alignment_offset, y},         color = Gfx.color, tex_coord = {u0, v0}},
-					{position = {x + w - line_alignment_offset, y},     color = Gfx.color, tex_coord = {u1, v0}},
-					{position = {x + w - line_alignment_offset, y + h}, color = Gfx.color, tex_coord = {u1, v1}},
-					{position = {x - line_alignment_offset, y + h},     color = Gfx.color, tex_coord = {u0, v1}},
+					{position = {x + line_pos.x, y},         color = Gfx.color, tex_coord = {u0, v0}},
+					{position = {x + w + line_pos.x, y},     color = Gfx.color, tex_coord = {u1, v0}},
+					{position = {x + w + line_pos.x, y + h}, color = Gfx.color, tex_coord = {u1, v1}},
+					{position = {x + line_pos.x, y + h},     color = Gfx.color, tex_coord = {u0, v1}},
 				}
 				_, vertex_error := append(&Text.vertices, ..quad[:])
 				_, texture_error := append(&Text.quad_textures, glyph.texture)
@@ -493,6 +530,14 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 
 			pen_x = glyph_x + f32(glyph.advance)
 			previous = codepoint
+		}
+
+		if pixel_snapping {
+			_, allocation_error := append(&Text.lines, {vertex_end = len(Text.vertices), pos = line_pos})
+			if allocation_error != nil {
+				fmt.eprintfln("ngdk.text: could not grow text line placements (%v).", allocation_error)
+				os.exit(1)
+			}
 		}
 
 		if wrap_width == 0 {
@@ -510,12 +555,27 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 		return
 	}
 
-	// Lines already subtract alignment * line_width. Add alignment * block_width before placement.
-	size := [2]f32{block_width, f32(ttf.GetFontHeight(font.handle)) + f32(line_count - 1) * line_step}
-	text_to_render := calculate_draw_transform(pos, size, scale, rotation, origin)
-	alignment_offset := alignment * size.x
-	for &vertex in Text.vertices {
-		vertex.position = sdl.FPoint((text_to_render * [3]f32{vertex.position.x + alignment_offset, vertex.position.y, 1}).xy)
+	// Lines already subtract alignment_factor * line_width. Add the block-width offset before placement.
+	// Convert font pixels to drawing units through the placement scale; pos stays in drawing units.
+	size_pixels := [2]f32{block_width, f32(ttf.GetFontHeight(font.handle)) + f32(line_count - 1) * line_step}
+	text_to_render := calculate_draw_transform(pos, size_pixels, scale / Window.dpi_scale, rotation, origin)
+	alignment_offset := alignment_factor * size_pixels.x
+	if pixel_snapping {
+		pixel_scale := render_pixel_scale()
+		vertex_start := 0
+		for line in Text.lines {
+			// Apply origin, alignment and inherited placement before correcting the whole line.
+			line_render_pos := (text_to_render * [3]f32{line.pos.x + alignment_offset, line.pos.y, 1}).xy
+			offset := sdl.FPoint(pixel_snapping_offset(line_render_pos, pixel_scale))
+			for &vertex in Text.vertices[vertex_start:line.vertex_end] {
+				vertex.position = sdl.FPoint((text_to_render * [3]f32{vertex.position.x + alignment_offset, vertex.position.y, 1}).xy) + offset
+			}
+			vertex_start = line.vertex_end
+		}
+	} else {
+		for &vertex in Text.vertices {
+			vertex.position = sdl.FPoint((text_to_render * [3]f32{vertex.position.x + alignment_offset, vertex.position.y, 1}).xy)
+		}
 	}
 
 	// Preserve source order. Each consecutive texture run uses the same zero-based index prefix.
@@ -550,7 +610,7 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 }
 
 
-// Public resources -------------------------------------------------------------------------------
+// Font loading and release ---------------------------------------------------------------------
 
 @(private)
 load_font_from_file :: proc(path: string, size: f32) -> ^Font {
@@ -563,12 +623,12 @@ load_font_from_file :: proc(path: string, size: f32) -> ^Font {
 	}
 	defer delete(path_c, Runtime.allocator)
 
-	handle := ttf.OpenFont(path_c, size)
+	handle := ttf.OpenFont(path_c, size * Window.dpi_scale)
 	if handle == nil {
 		fmt.eprintfln("ngdk.load_font: could not load '%s' at size %g: %s", path, size, sdl.GetError())
 		return nil
 	}
-	font := font_create(handle)
+	font := font_create(handle, size)
 	if font == nil {
 		fmt.eprintfln("ngdk.load_font: could not load '%s' at size %g: %s", path, size, sdl.GetError())
 	}
@@ -593,7 +653,7 @@ load_font_from_memory :: proc(data: []u8, size: f32) -> ^Font {
 		return nil
 	}
 
-	handle := ttf.OpenFontIO(source_io, false, size)
+	handle := ttf.OpenFontIO(source_io, false, size * Window.dpi_scale)
 	if handle == nil {
 		_ = sdl.CloseIO(source_io)
 		delete(source_bytes, Runtime.allocator)
@@ -601,7 +661,7 @@ load_font_from_memory :: proc(data: []u8, size: f32) -> ^Font {
 		return nil
 	}
 
-	font := font_create(handle, source_io, source_bytes)
+	font := font_create(handle, size, source_io, source_bytes)
 	if font == nil {
 		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
 	}
@@ -646,6 +706,11 @@ set_text_alignment :: proc(alignment: ttf.HorizontalAlignment) {
 	Text.alignment = alignment
 }
 
+// Set pixel snapping for each text line; general pixel snapping also enables it.
+set_text_pixel_snapping :: proc(enabled: bool) {
+	Text.pixel_snapping = enabled
+}
+
 // Set additional horizontal spacing between characters, before scaling.
 set_letter_spacing :: proc(spacing: f32) {
 	Text.letter_spacing = spacing
@@ -675,6 +740,7 @@ measure_text_wrap :: proc(text: string, width: f32, font: ^Font = nil) -> [2]f32
 measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_width: f32, byte_count: int) {
 	font := font if font != nil else Text.font
 
+	fit_width_pixels: f32
 	previous: rune
 	offset := 0
 	for offset < len(text) {
@@ -693,45 +759,46 @@ measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_wi
 		if glyph == nil {
 			return 0, 0
 		}
-		next_width := fit_width + glyph_gap(font, previous, codepoint) + f32(glyph.advance)
-		if next_width > width {
+		next_width := fit_width_pixels + glyph_gap(font, previous, codepoint) + f32(glyph.advance)
+		// Use the same conversion as measurement when comparing the public width.
+		if next_width / Window.dpi_scale > width {
 			break
 		}
 
-		fit_width = next_width
+		fit_width_pixels = next_width
 		previous = codepoint
 		offset += byte_length
 		byte_count = offset
 	}
 
-	return
+	return fit_width_pixels / Window.dpi_scale, byte_count
 }
 
 
-// Native font queries -----------------------------------------------------------------------------
+// Font metrics and glyph queries ------------------------------------------------------------------
 
-// Return the font's height in pixels.
-font_height :: proc(font: ^Font = nil) -> int {
+// Return the font's height in drawing units.
+font_height :: proc(font: ^Font = nil) -> f32 {
 	font := font if font != nil else Text.font
-	return int(ttf.GetFontHeight(font.handle))
+	return f32(ttf.GetFontHeight(font.handle)) / Window.dpi_scale
 }
 
-// Return the distance above the baseline in pixels.
-font_ascent :: proc(font: ^Font = nil) -> int {
+// Return the distance above the baseline in drawing units.
+font_ascent :: proc(font: ^Font = nil) -> f32 {
 	font := font if font != nil else Text.font
-	return int(ttf.GetFontAscent(font.handle))
+	return f32(ttf.GetFontAscent(font.handle)) / Window.dpi_scale
 }
 
-// Return the distance below the baseline in pixels, normally negative.
-font_descent :: proc(font: ^Font = nil) -> int {
+// Return the distance below the baseline in drawing units, normally negative.
+font_descent :: proc(font: ^Font = nil) -> f32 {
 	font := font if font != nil else Text.font
-	return int(ttf.GetFontDescent(font.handle))
+	return f32(ttf.GetFontDescent(font.handle)) / Window.dpi_scale
 }
 
-// Return the font's normal distance between text baselines, in pixels.
-font_line_skip :: proc(font: ^Font = nil) -> int {
+// Return the font's normal distance between text baselines in drawing units.
+font_line_skip :: proc(font: ^Font = nil) -> f32 {
 	font := font if font != nil else Text.font
-	return int(ttf.GetFontLineSkip(font.handle))
+	return f32(ttf.GetFontLineSkip(font.handle)) / Window.dpi_scale
 }
 
 // Return whether the font contains codepoint.
@@ -740,9 +807,9 @@ font_has_glyph :: proc(codepoint: rune, font: ^Font = nil) -> bool {
 	return ttf.FontHasGlyph(font.handle, u32(codepoint))
 }
 
-// Return the glyph's native bounds and horizontal advance in pixels.
+// Return the glyph's bounds and horizontal advance in drawing units.
 // Bounds are relative to the baseline, with Y increasing upward.
-glyph_metrics :: proc(codepoint: rune, font: ^Font = nil) -> (min_x: int, max_x: int, min_y: int, max_y: int, advance: int) {
+glyph_metrics :: proc(codepoint: rune, font: ^Font = nil) -> (min_x: f32, max_x: f32, min_y: f32, max_y: f32, advance: f32) {
 	font := font if font != nil else Text.font
 	native_min_x, native_max_x: c.int
 	native_min_y, native_max_y: c.int
@@ -751,11 +818,11 @@ glyph_metrics :: proc(codepoint: rune, font: ^Font = nil) -> (min_x: int, max_x:
 		fmt.eprintfln("ngdk.glyph_metrics: could not get metrics for U+%04X: %s", u32(codepoint), sdl.GetError())
 		return
 	}
-	return int(native_min_x), int(native_max_x), int(native_min_y), int(native_max_y), int(native_advance)
+	return f32(native_min_x) / Window.dpi_scale, f32(native_max_x) / Window.dpi_scale, f32(native_min_y) / Window.dpi_scale, f32(native_max_y) / Window.dpi_scale, f32(native_advance) / Window.dpi_scale
 }
 
 
-// Drawing --------------------------------------------------------------------------------------
+// Text drawing ---------------------------------------------------------------------------------
 
 // Draw UTF-8 text at pos using the selected font.
 // Rotation is in radians; origin is a fraction of the complete text block's size.

@@ -50,10 +50,10 @@ Keycode :: enum {
 
 @(private)
 Input := struct {
-	key_down:     [Keycode]bool,
-	key_pressed:  [Keycode]bool,
-	key_released: [Keycode]bool,
-	key_repeated: [Keycode]bool,
+	key_down:     bit_set[Keycode],
+	key_pressed:  bit_set[Keycode],
+	key_released: bit_set[Keycode],
+	key_repeated: bit_set[Keycode],
 
 	// Masks retain SDL's native button numbering. Public queries swap right and middle.
 	mouse_pressed:  u32,
@@ -228,20 +228,20 @@ input_handle_event :: proc(event: sdl.Event) {
 	case .KEY_DOWN:
 		key := keycode_from_sdl(event.key.key)
 		if key != .UNKNOWN {
-			Input.key_down[key] = true
+			Input.key_down += {key}
 
 			if event.key.repeat {
-				Input.key_repeated[key] = true
+				Input.key_repeated += {key}
 			} else {
-				Input.key_pressed[key] = true
+				Input.key_pressed += {key}
 			}
 		}
 
 	case .KEY_UP:
 		key := keycode_from_sdl(event.key.key)
 		if key != .UNKNOWN {
-			Input.key_down[key] = false
-			Input.key_released[key] = true
+			Input.key_down -= {key}
+			Input.key_released += {key}
 		}
 
 	case .WINDOW_FOCUS_LOST, .KEYMAP_CHANGED:
@@ -276,24 +276,44 @@ input_handle_event :: proc(event: sdl.Event) {
 
 // Keyboard queries ------------------------------------------------------------------------------
 
-// True while key is held, as of the last update.
-key_down :: proc(key: Keycode) -> bool {
-	return Input.key_down[key]
+// True while any supplied key is held, as of the last update.
+key_down :: proc(keys: ..Keycode) -> bool {
+	for key in keys {
+		if key in Input.key_down {
+			return true
+		}
+	}
+	return false
 }
 
-// True if key was pressed during the last update, excluding automatic repeats.
-key_pressed :: proc(key: Keycode) -> bool {
-	return Input.key_pressed[key]
+// True if any supplied key was pressed during the last update, excluding automatic repeats.
+key_pressed :: proc(keys: ..Keycode) -> bool {
+	for key in keys {
+		if key in Input.key_pressed {
+			return true
+		}
+	}
+	return false
 }
 
-// True if key was released during the last update.
-key_released :: proc(key: Keycode) -> bool {
-	return Input.key_released[key]
+// True if any supplied key was released during the last update.
+key_released :: proc(keys: ..Keycode) -> bool {
+	for key in keys {
+		if key in Input.key_released {
+			return true
+		}
+	}
+	return false
 }
 
-// True if key received an automatic repeat during the last update.
-key_repeated :: proc(key: Keycode) -> bool {
-	return Input.key_repeated[key]
+// True if any supplied key received an automatic repeat during the last update.
+key_repeated :: proc(keys: ..Keycode) -> bool {
+	for key in keys {
+		if key in Input.key_repeated {
+			return true
+		}
+	}
+	return false
 }
 
 
@@ -322,7 +342,7 @@ mouse_released :: proc(button: int) -> bool {
 mouse_position :: proc() -> [2]f32 {
 	position: [2]f32
 	_ = sdl.GetMouseState(&position.x, &position.y)
-	return position
+	return position * window_coordinate_scale()
 }
 
 // Return scroll movement from the last update as {horizontal, vertical}.

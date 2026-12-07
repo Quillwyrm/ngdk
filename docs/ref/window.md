@@ -1,12 +1,14 @@
 # window
 
-Window properties, state, transitions, window control, and system cursors.
+Window dimensions, DPI handling, state, transitions, window control, and system cursors.
 
 ## Procedures
 
 **Window Properties**
 
 * [`window_size`](#window_size)
+* [`window_pixel_size`](#window_pixel_size)
+* [`window_dpi_scale`](#window_dpi_scale)
 * [`window_position`](#window_position)
 
 **Window State**
@@ -31,6 +33,7 @@ Window properties, state, transitions, window control, and system cursors.
 
 **Window Control**
 
+* [`set_auto_dpi`](#set_auto_dpi)
 * [`set_window_size`](#set_window_size)
 * [`set_window_position`](#set_window_position)
 * [`set_window_title`](#set_window_title)
@@ -53,20 +56,46 @@ Window properties, state, transitions, window control, and system cursors.
 
 ## Window Properties
 
-Sizes are client-area sizes in window coordinates; desktop positions are distinct from drawing coordinates.
+Window sizes and mouse positions use DPI-independent units by default. At 200% scaling, a width of 100 units occupies 200 pixels before application transforms. [`set_auto_dpi(false)`](#set_auto_dpi) selects physical-pixel window units.
+
+Sizes describe the client area. Desktop positions use native OS coordinates.
 
 ### window_size
 
 ```odin
-window_size() -> [2]int
+window_size() -> [2]f32
 ```
 
-Returns the client-area size as `{width, height}` in window coordinates.
+Returns the actual client-area size as `{width, height}` in public window units. Fractional dimensions are preserved.
+
+### window_pixel_size
+
+```odin
+window_pixel_size() -> [2]i32
+```
+
+Returns the actual client-area dimensions in pixels, regardless of the selected drawing target. Use it to size a full-resolution render target:
+
+```odin
+target := gd.create_render_target(gd.window_pixel_size())
+```
+
+### window_dpi_scale
+
+```odin
+window_dpi_scale() -> f32
+```
+
+Returns pixels per public window unit. This is the applied DPI factor, which is one when automatic DPI handling is disabled, even on a high-density display.
+
+For a 1600 by 1200 pixel client area at display scale two, `window_size()` returns `{800, 600}` and this query returns `2`. Disabling automatic DPI handling leaves the pixel dimensions unchanged; `window_size()` then returns `{1600, 1200}` and this query returns `1`.
+
+The factor excludes application transforms and manual SDL renderer scaling. `1 / window_dpi_scale()` expresses one physical pixel in ordinary window units, before those additional transformations.
 
 ### window_position
 
 ```odin
-window_position() -> [2]int
+window_position() -> [2]i32
 ```
 
 Returns the window's desktop position as `{x, y}`.
@@ -149,7 +178,7 @@ Returns `true` if the window moved during the last update.
 window_resized() -> bool
 ```
 
-Returns `true` if the window was resized during the last update.
+Returns `true` if the native window dimensions, pixel dimensions or display scale changed during the last update. Text measurements can change after a DPI transition even when the size in public window units stays the same.
 
 ### window_focus_gained
 
@@ -195,18 +224,32 @@ Returns `true` if the window was restored during the last update.
 
 Window changes are requests to the underlying window system. Query window state or observe transition events to determine the result. Failed requests report a diagnostic.
 
+### set_auto_dpi
+
+```odin
+set_auto_dpi(enabled: bool)
+```
+
+Enables DPI-independent window coordinates and matching font resolution. Enabled by default. Disabling selects physical-pixel window coordinates, nominal font rasterization sizes and window renderer scale one.
+
+The mode changes immediately without resizing the window. Existing font pointers remain valid. Repeating the current mode has no effect.
+
+Disable automatic handling before configuring a custom SDL window renderer scale or fixed logical presentation. Subsequent display changes leave those manual settings in place. Mouse/window queries still convert native coordinates into pixels where necessary.
+
+SDL and the OS determine window dimensions during monitor transitions; the application handles layout using the resulting dimensions and text measurements. Failure to apply the DPI configuration reports a diagnostic and exits.
+
 ### set_window_size
 
 ```odin
-set_window_size(size: [2]int)
+set_window_size(size: [2]i32)
 ```
 
-Requests a client-area size of `{width, height}` in window coordinates.
+Requests whole-number client dimensions of `{width, height}` in the current public window units. DPI conversion may require rounding to native integer dimensions. The window system may apply the request asynchronously or constrain the result. Read `window_size()` for the actual unrounded drawing extent.
 
 ### set_window_position
 
 ```odin
-set_window_position(pos: [2]int)
+set_window_position(pos: [2]i32)
 ```
 
 Requests a desktop position of `{x, y}`.

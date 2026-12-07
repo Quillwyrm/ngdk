@@ -2,6 +2,8 @@ package ngdk
 
 import "core:c"
 import "core:fmt"
+import "core:math"
+import "core:os"
 import "core:strings"
 import sdl "vendor:sdl3"
 import image "vendor:sdl3/image"
@@ -11,6 +13,10 @@ import image "vendor:sdl3/image"
 
 @(private)
 Window := struct {
+	// The applied scale is shared by window drawing and font rasterization.
+	auto_dpi:  bool,
+	dpi_scale: f32,
+
 	// Transitions collected during each update.
 	moved:        bool,
 	resized:      bool,
@@ -22,6 +28,46 @@ Window := struct {
 
 	system_cursors: [sdl.SystemCursor]^sdl.Cursor,
 }{}
+
+
+// Display scaling ------------------------------------------------------------------------------
+
+// Return native-to-public window scale from actual per-axis pixel dimensions.
+@(private)
+window_coordinate_scale :: proc() -> [2]f32 {
+	native_size: [2]c.int
+	_ = sdl.GetWindowSize(SDL_Window, &native_size.x, &native_size.y)
+	return cast([2]f32)window_pixel_size() / cast([2]f32)native_size / Window.dpi_scale
+}
+
+// Keep window rendering and font resolution in sync, preserving the selected drawing target.
+@(private)
+apply_window_dpi :: proc(scale: f32) {
+	// SDL applies scale to the selected target; only the window receives DPI compensation.
+	target, _ := sdl.GetRenderTarget(SDL_Renderer).(^Texture)
+	if target != nil {
+		if !sdl.SetRenderTarget(SDL_Renderer, nil) {
+			fmt.eprintln("ngdk: could not select the window to change its display scale:", sdl.GetError())
+			os.exit(1)
+		}
+	}
+	if !sdl.SetRenderScale(SDL_Renderer, scale, scale) {
+		fmt.eprintfln("ngdk: could not apply window drawing scale %g: %s", scale, sdl.GetError())
+		os.exit(1)
+	}
+	if target != nil {
+		if !sdl.SetRenderTarget(SDL_Renderer, target) {
+			fmt.eprintln("ngdk: could not restore the texture drawing target after changing display scale:", sdl.GetError())
+			os.exit(1)
+		}
+	}
+
+	// Publish the new factor only after every font has discarded its previous-resolution glyphs.
+	if scale != Window.dpi_scale {
+		resize_fonts_for_dpi(scale)
+	}
+	Window.dpi_scale = scale
+}
 
 
 // Event processing -----------------------------------------------------------------------------
@@ -37,6 +83,14 @@ window_handle_event :: proc(event: sdl.WindowEvent) {
 		Window.moved = true
 	case .WINDOW_RESIZED:
 		Window.resized = true
+	case .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED:
+		Window.resized = true
+		if Window.auto_dpi {
+			scale := sdl.GetWindowDisplayScale(SDL_Window)
+			if scale != Window.dpi_scale {
+				apply_window_dpi(scale)
+			}
+		}
 	case .WINDOW_FOCUS_GAINED:
 		Window.focus_gained = true
 	case .WINDOW_FOCUS_LOST:
@@ -53,18 +107,28 @@ window_handle_event :: proc(event: sdl.WindowEvent) {
 
 // Window properties -----------------------------------------------------------------------------
 
-// Return the client-area size as {width, height} in window coordinates.
-window_size :: proc() -> [2]int {
-	size: [2]c.int
-	_ = sdl.GetWindowSize(SDL_Window, &size.x, &size.y)
-	return {int(size.x), int(size.y)}
+// Return the client-area size as {width, height} in public window units.
+window_size :: proc() -> [2]f32 {
+	return cast([2]f32)window_pixel_size() / Window.dpi_scale
+}
+
+// Return the window's actual client-area size in pixels, regardless of the drawing target.
+window_pixel_size :: proc() -> [2]i32 {
+	size: [2]i32
+	_ = sdl.GetWindowSizeInPixels(SDL_Window, &size.x, &size.y)
+	return size
+}
+
+// Return pixels per public window unit; one when automatic DPI handling is disabled.
+window_dpi_scale :: proc() -> f32 {
+	return Window.dpi_scale
 }
 
 // Return the window's desktop position as {x, y}.
-window_position :: proc() -> [2]int {
-	position: [2]c.int
+window_position :: proc() -> [2]i32 {
+	position: [2]i32
 	_ = sdl.GetWindowPosition(SDL_Window, &position.x, &position.y)
-	return {int(position.x), int(position.y)}
+	return position
 }
 
 
@@ -113,7 +177,7 @@ window_moved :: proc() -> bool {
 	return Window.moved
 }
 
-// True if the window was resized during the last update.
+// True if window dimensions, pixel dimensions or display scale changed during the last update.
 window_resized :: proc() -> bool {
 	return Window.resized
 }
@@ -146,16 +210,31 @@ window_restored :: proc() -> bool {
 
 // Window control ---------------------------------------------------------------------------------
 
-// Request a client-area size of {width, height} in window coordinates.
-set_window_size :: proc(#no_broadcast size: [2]int) {
-	if !sdl.SetWindowSize(SDL_Window, c.int(size.x), c.int(size.y)) {
+// Enable DPI-independent window units and matching font resolution, or disable to use pixels.
+set_auto_dpi :: proc(enabled: bool) {
+	if enabled == Window.auto_dpi {
+		return
+	}
+
+	scale: f32 = 1
+	if enabled {
+		scale = sdl.GetWindowDisplayScale(SDL_Window)
+	}
+	apply_window_dpi(scale)
+	Window.auto_dpi = enabled
+}
+
+// Request whole-number client dimensions in the current public window units.
+set_window_size :: proc(#no_broadcast size: [2]i32) {
+	native_size := cast([2]f32)size / window_coordinate_scale()
+	if !sdl.SetWindowSize(SDL_Window, c.int(math.round(native_size.x)), c.int(math.round(native_size.y))) {
 		fmt.eprintfln("ngdk.set_window_size: could not resize window to %d x %d: %s", size.x, size.y, sdl.GetError())
 	}
 }
 
 // Request a desktop position of {x, y}.
-set_window_position :: proc(#no_broadcast pos: [2]int) {
-	if !sdl.SetWindowPosition(SDL_Window, c.int(pos.x), c.int(pos.y)) {
+set_window_position :: proc(#no_broadcast pos: [2]i32) {
+	if !sdl.SetWindowPosition(SDL_Window, pos.x, pos.y) {
 		fmt.eprintfln("ngdk.set_window_position: could not move window to {%d, %d}: %s", pos.x, pos.y, sdl.GetError())
 	}
 }

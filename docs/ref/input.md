@@ -78,37 +78,46 @@ Keycode :: enum {
 
 Keys are logical [`Keycode`](#keycode) values rather than physical scancodes. Press, release and repeat queries are independent flags collected during `update`; more than one may be true for the same key in a frame. Losing focus or changing the keyboard layout clears held-key state without synthesizing releases.
 
+Each keyboard query accepts any number of keys and returns true when at least one matches. Passing no keys returns false. Queries do not consume their state.
+
+```odin
+if gd.key_down(.LEFT, .A) { position.x -= step }
+if gd.key_down(.LEFT_CTRL, .RIGHT_CTRL) && gd.key_pressed(.S) {
+	// Save.
+}
+```
+
 ### key_down
 
 ```odin
-key_down(key: Keycode) -> bool
+key_down(keys: ..Keycode) -> bool
 ```
 
-Returns whether the logical key is held as of the last update.
+Returns whether any supplied key is held as of the last update.
 
 ### key_pressed
 
 ```odin
-key_pressed(key: Keycode) -> bool
+key_pressed(keys: ..Keycode) -> bool
 ```
 
-Returns whether the key was pressed during the last update, excluding automatic repeats.
+Returns whether any supplied key was pressed during the last update, excluding automatic repeats.
 
 ### key_released
 
 ```odin
-key_released(key: Keycode) -> bool
+key_released(keys: ..Keycode) -> bool
 ```
 
-Returns whether the key was released during the last update.
+Returns whether any supplied key was released during the last update.
 
 ### key_repeated
 
 ```odin
-key_repeated(key: Keycode) -> bool
+key_repeated(keys: ..Keycode) -> bool
 ```
 
-Returns whether the key received an automatic repeat during the last update. Does not include the initial press.
+Returns whether any supplied key received an automatic repeat during the last update. Does not include the initial press.
 
 ## Mouse
 
@@ -144,7 +153,7 @@ Returns whether the mouse button was released during the last update.
 mouse_position() -> [2]f32
 ```
 
-Returns the mouse position as `{x, y}` relative to the window. Use [`window_to_local`](graphics.md#window_to_local) to convert it to the current local drawing coordinates.
+Returns the mouse position as `{x, y}` relative to the window, in the same units as [`window_size`](window.md#window_size). These are DPI-independent units by default, or physical pixels when automatic DPI handling is disabled. Use [`window_to_local`](graphics.md#window_to_local) to convert it to the current local drawing coordinates.
 
 ### mouse_wheel_delta
 

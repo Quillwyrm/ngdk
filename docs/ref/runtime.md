@@ -18,6 +18,7 @@ Application initialization, frame coordination, renderer settings, event handler
 
 * [`update`](#update)
 * [`delta_time`](#delta_time)
+* [`elapsed_time`](#elapsed_time)
 * [`request_quit`](#request_quit)
 
 **Renderer Defaults**
@@ -37,6 +38,8 @@ Application initialization, frame coordination, renderer settings, event handler
 ## Native Handles
 
 Both handles are borrowed and valid between `init` and `shutdown`. Use them for direct SDL calls; do not destroy or replace them yourself.
+
+Native SDL coordinates and font metrics may differ from the [public window units](window.md#window-properties).
 
 ### SDL_Window
 
@@ -59,16 +62,18 @@ The native renderer.
 ### init
 
 ```odin
-init(title: string, window_size: [2]int, window_flags: sdl.WindowFlags = {}, allocator: mem.Allocator = context.allocator)
+init(title: string, window_size: [2]i32, window_flags: sdl.WindowFlags = {}, allocator: mem.Allocator = context.allocator)
 ```
 
-Creates the window and renderer and initializes input, drawing and text. `window_size` is `{width, height}` in window coordinates. `window_flags` accepts SDL window flags, such as `{.RESIZABLE}`. VSync starts enabled.
+Creates the window and renderer and initializes input, drawing and text. `window_size` requests `{width, height}` in whole DPI-independent units. `window_flags` accepts SDL window flags, such as `{.RESIZABLE}`. High-density output, automatic DPI handling and VSync start enabled.
+
+The initial size request follows the window system's constraints. Read [`window_size`](window.md#window_size) for actual dimensions. Use [`set_auto_dpi`](window.md#set_auto_dpi) to select physical-pixel window coordinates after initialization.
 
 The allocator defaults to the caller's `context.allocator` and is retained for internal Odin allocations and cleanup. Keep it and its backing storage usable until shutdown. Later calls can use a different context allocator. SDL resources still use native allocation.
 
 #### Error Cases
 
-Initialization failure reports a diagnostic and exits with status 1. Calling `init` while already initialized is a programming error.
+Failure of essential window, renderer or font setup reports a diagnostic and exits with status 1. A failed initial resize reports and continues with the actual dimensions. Calling `init` while already initialized is a programming error.
 
 ### shutdown
 
@@ -99,6 +104,14 @@ delta_time() -> f32
 ```
 
 Returns elapsed seconds between the starts of consecutive `update` calls, or zero for the first update.
+
+### elapsed_time
+
+```odin
+elapsed_time() -> f64
+```
+
+Returns seconds since SDL initialization, including fractional seconds. This clock advances independently of `update` and application simulation.
 
 ### request_quit
 

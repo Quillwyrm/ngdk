@@ -4,6 +4,7 @@ package ngdk
 
 import "core:c"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:os"
 import "core:strings"
@@ -78,6 +79,11 @@ delta_time :: proc() -> f32 {
 	return Runtime.delta_time
 }
 
+// Return seconds since SDL initialization, independently of update.
+elapsed_time :: proc() -> f64 {
+	return f64(sdl.GetTicksNS()) / sdl.NS_PER_SECOND
+}
+
 // Request that update return false, unless the quit handler cancels.
 request_quit :: proc() {
 	Runtime.quit_requested = true
@@ -148,9 +154,9 @@ update :: proc() -> bool {
 
 // Lifetime --------------------------------------------------------------------------------------
 
-// Open a window and initialize drawing, text, input and timing.
-// Keep the allocator usable until shutdown. Exit if initialization fails.
-init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl.WindowFlags = {}, allocator: mem.Allocator = context.allocator) {
+// Open a window with whole DPI-independent dimensions and initialize drawing, text, input and timing.
+// Keep the allocator usable until shutdown. Exit if essential setup fails.
+init :: proc(title: string, #no_broadcast window_size: [2]i32, window_flags: sdl.WindowFlags = {}, allocator: mem.Allocator = context.allocator) {
 	ensure(SDL_Renderer == nil, "ngdk.init: already initialized; call ngdk.shutdown first.")
 
 	Runtime = {allocator = allocator}
@@ -162,14 +168,14 @@ init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl
 	}
 	defer delete(title_c, Runtime.allocator)
 
-	if !sdl.CreateWindowAndRenderer(title_c, c.int(window_size.x), c.int(window_size.y), window_flags, &SDL_Window, &SDL_Renderer) {
+	if !sdl.CreateWindowAndRenderer(title_c, window_size.x, window_size.y, window_flags + sdl.WINDOW_HIGH_PIXEL_DENSITY, &SDL_Window, &SDL_Renderer) {
 		fmt.eprintln("ngdk.init: could not create the window and renderer:", sdl.GetError())
 		os.exit(1)
 	}
 
 	set_vsync(true)
 
-	Window = {}
+	Window = {auto_dpi = true, dpi_scale = 1}
 
 	Input = {}
 	Input.text_buffer = make([dynamic]u8, Runtime.allocator)
@@ -185,13 +191,23 @@ init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl
 		os.exit(1)
 	}
 
-	Text = {}
-	Text.alignment = .LEFT
+	Text = {alignment = .LEFT, pixel_snapping = true}
 
 	Text.fonts         = make(type_of(Text.fonts), Runtime.allocator)
 	Text.vertices      = make(type_of(Text.vertices), Runtime.allocator)
 	Text.quad_textures = make(type_of(Text.quad_textures), Runtime.allocator)
 	Text.indices       = make(type_of(Text.indices), Runtime.allocator)
+	Text.lines         = make(type_of(Text.lines), Runtime.allocator)
+
+	// The created window supplies its display scale. Establish drawing units before loading fonts.
+	apply_window_dpi(sdl.GetWindowDisplayScale(SDL_Window))
+	native_size := cast([2]f32)window_size / window_coordinate_scale()
+	requested_size := [2]c.int{c.int(math.round(native_size.x)), c.int(math.round(native_size.y))}
+	if requested_size != window_size {
+		if !sdl.SetWindowSize(SDL_Window, requested_size.x, requested_size.y) {
+			fmt.eprintfln("ngdk.init: could not request initial window size %d x %d: %s", window_size.x, window_size.y, sdl.GetError())
+		}
+	}
 
 	default_font_bytes :: #load("assets/EnterCommand.ttf")
 	font_stream := sdl.IOFromConstMem(raw_data(default_font_bytes), len(default_font_bytes))
@@ -199,13 +215,13 @@ init :: proc(title: string, #no_broadcast window_size: [2]int, window_flags: sdl
 		fmt.eprintln("ngdk.init: could not open the built-in font data:", sdl.GetError())
 		os.exit(1)
 	}
-	font_handle := ttf.OpenFontIO(font_stream, true, 16)
+	font_handle := ttf.OpenFontIO(font_stream, true, 16 * Window.dpi_scale)
 	if font_handle == nil {
 		fmt.eprintln("ngdk.init: could not open the built-in font:", sdl.GetError())
 		os.exit(1)
 	}
 	// TODO: decide if i care about setting default font filter
-	Text.default_font = font_create(font_handle)
+	Text.default_font = font_create(font_handle, 16)
 	if Text.default_font == nil {
 		fmt.eprintln("ngdk.init: could not prepare the built-in font:", sdl.GetError())
 		os.exit(1)
@@ -226,6 +242,7 @@ shutdown :: proc() {
 	delete(Text.vertices)
 	delete(Text.quad_textures)
 	delete(Text.indices)
+	delete(Text.lines)
 	Text = {}
 	ttf.Quit()
 
