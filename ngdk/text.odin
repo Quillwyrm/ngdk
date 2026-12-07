@@ -137,7 +137,7 @@ font_create :: proc(handle: ^ttf.Font, size: f32, source_io: ^sdl.IOStream = nil
 resize_fonts_for_dpi :: proc(scale: f32) {
 	for font in Text.fonts {
 		if !ttf.SetFontSize(font.handle, font.size * scale) {
-			fmt.eprintfln("ngdk: could not resize a size-%g font for display scale %g: %s", font.size, scale, sdl.GetError())
+			report_error("could not resize font (size %g, display scale %g): %s", font.size, scale, sdl.GetError())
 			os.exit(1)
 		}
 
@@ -182,14 +182,14 @@ get_or_create_glyph :: proc(font: ^Font, codepoint: rune) -> ^CachedGlyph {
 		}
 
 		if !ttf.GetGlyphMetrics(font.handle, u32(codepoint), &metrics.min_x, &metrics.max_x, &metrics.min_y, &metrics.max_y, &metrics.advance) {
-			fmt.eprintfln("ngdk.text: could not get metrics for U+%04X: %s", u32(codepoint), sdl.GetError())
+			report_error("could not get metrics for glyph U+%04X: %s", u32(codepoint), sdl.GetError())
 			return nil
 		}
 	}
 
 	_, entry, _, allocation_error := map_entry(&font.glyphs, cache_key)
 	if allocation_error != nil {
-		fmt.eprintfln("ngdk.text: could not cache metrics for U+%04X (%v).", u32(codepoint), allocation_error)
+		report_error("could not allocate memory for glyph U+%04X metrics (%v)", u32(codepoint), allocation_error)
 		os.exit(1)
 	}
 	entry^ = metrics
@@ -213,14 +213,13 @@ upload_glyph :: proc(font: ^Font, codepoint: rune, glyph: ^CachedGlyph) -> bool 
 		surface = ttf.GetGlyphImageForIndex(font.handle, 0, &image_type)
 	}
 	if surface == nil {
-		fmt.eprintfln("ngdk.text: could not acquire the image for U+%04X: %s", u32(codepoint), sdl.GetError())
+		report_error("could not get image for glyph U+%04X: %s", u32(codepoint), sdl.GetError())
 		return false
 	}
 	defer sdl.DestroySurface(surface)
 
 	if image_type != .ALPHA {
-		sdl.SetError("Text drawing supports alpha glyph images; color and SDF glyph images are not supported")
-		fmt.eprintfln("ngdk.text: could not draw U+%04X: %s", u32(codepoint), sdl.GetError())
+		report_error("could not draw glyph U+%04X: only alpha glyph images are supported (received %v)", u32(codepoint), image_type)
 		return false
 	}
 
@@ -246,14 +245,14 @@ upload_glyph :: proc(font: ^Font, codepoint: rune, glyph: ^CachedGlyph) -> bool 
 	if atlas_index == -1 {
 		texture := sdl.CreateTexture(SDL_Renderer, .ARGB8888, .STREAMING, max(512, padded_width), max(512, padded_height))
 		if texture == nil {
-			fmt.eprintfln("ngdk.text: could not create an atlas for U+%04X: %s", u32(codepoint), sdl.GetError())
+			report_error("could not create glyph atlas for U+%04X: %s", u32(codepoint), sdl.GetError())
 			return false
 		}
 		_ = sdl.SetTextureScaleMode(texture, font.texture_filter)
 
 		_, allocation_error := append(&font.atlases, {texture = texture})
 		if allocation_error != nil {
-			fmt.eprintfln("ngdk.text: could not store the glyph atlas (%v).", allocation_error)
+			report_error("could not allocate memory for the glyph atlas (%v)", allocation_error)
 			os.exit(1)
 		}
 		atlas_index = len(font.atlases) - 1
@@ -267,7 +266,7 @@ upload_glyph :: proc(font: ^Font, codepoint: rune, glyph: ^CachedGlyph) -> bool 
 	pixels: rawptr
 	pitch: c.int
 	if !sdl.LockTexture(atlas.texture, &dst, &pixels, &pitch) {
-		fmt.eprintfln("ngdk.text: could not upload U+%04X into its atlas: %s", u32(codepoint), sdl.GetError())
+		report_error("could not upload glyph U+%04X to its atlas: %s", u32(codepoint), sdl.GetError())
 		return false
 	}
 
@@ -523,7 +522,7 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 				_, vertex_error := append(&Text.vertices, ..quad[:])
 				_, texture_error := append(&Text.quad_textures, glyph.texture)
 				if vertex_error != nil || texture_error != nil {
-					fmt.eprintfln("ngdk.text: could not grow text geometry (vertices: %v, textures: %v).", vertex_error, texture_error)
+					report_error("could not allocate text geometry (vertices: %v, textures: %v)", vertex_error, texture_error)
 					os.exit(1)
 				}
 			}
@@ -535,7 +534,7 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 		if pixel_snapping {
 			_, allocation_error := append(&Text.lines, {vertex_end = len(Text.vertices), pos = line_pos})
 			if allocation_error != nil {
-				fmt.eprintfln("ngdk.text: could not grow text line placements (%v).", allocation_error)
+				report_error("could not allocate memory for text line placements (%v)", allocation_error)
 				os.exit(1)
 			}
 		}
@@ -591,18 +590,18 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 			base := c.int(len(Text.indices) / 6 * 4)
 			_, allocation_error := append(&Text.indices, base, base + 1, base + 2, base, base + 2, base + 3)
 			if allocation_error != nil {
-				fmt.eprintfln("ngdk.text: could not grow text indices (%v).", allocation_error)
+				report_error("could not allocate memory for text drawing indices (%v)", allocation_error)
 				os.exit(1)
 			}
 		}
 
 		vertices := Text.vertices[4 * run_start:4 * run_end]
 		if !sdl.SetTextureBlendMode(texture, Gfx.blend_mode) {
-			fmt.eprintfln("ngdk.text: could not apply draw blend mode %v: %s", Gfx.blend_mode, sdl.GetError())
+			report_error("could not apply draw blend mode %v for text: %s", Gfx.blend_mode, sdl.GetError())
 			return
 		}
 		if !sdl.RenderGeometry(SDL_Renderer, texture, raw_data(vertices), c.int(len(vertices)), raw_data(Text.indices), c.int(6 * quad_count)) {
-			fmt.eprintln("ngdk.text: could not submit text geometry:", sdl.GetError())
+			report_error("could not draw text: %s", sdl.GetError())
 			return
 		}
 		run_start = run_end
@@ -616,21 +615,19 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 load_font_from_file :: proc(path: string, size: f32) -> ^Font {
 	path_c, allocation_error := strings.clone_to_cstring(path, Runtime.allocator)
 	if allocation_error != nil {
-		reason, _ := fmt.enum_value_to_string(allocation_error)
-		sdl.SetError("Could not allocate memory for the font path (%.*s)", c.int(len(reason)), raw_data(reason))
-		fmt.eprintfln("ngdk.load_font: could not load '%s' at size %g: %s", path, size, sdl.GetError())
+		report_error("could not load font '%s' at size %g: could not allocate memory for its path (%v)", path, size, allocation_error)
 		return nil
 	}
 	defer delete(path_c, Runtime.allocator)
 
 	handle := ttf.OpenFont(path_c, size * Window.dpi_scale)
 	if handle == nil {
-		fmt.eprintfln("ngdk.load_font: could not load '%s' at size %g: %s", path, size, sdl.GetError())
+		report_error("could not load font '%s' at size %g: %s", path, size, sdl.GetError())
 		return nil
 	}
 	font := font_create(handle, size)
 	if font == nil {
-		fmt.eprintfln("ngdk.load_font: could not load '%s' at size %g: %s", path, size, sdl.GetError())
+		report_error("could not load font '%s' at size %g: %s", path, size, sdl.GetError())
 	}
 	return font
 }
@@ -640,16 +637,14 @@ load_font_from_file :: proc(path: string, size: f32) -> ^Font {
 load_font_from_memory :: proc(data: []u8, size: f32) -> ^Font {
 	source_bytes, allocation_error := slice.clone(data, Runtime.allocator)
 	if allocation_error != nil {
-		reason, _ := fmt.enum_value_to_string(allocation_error)
-		sdl.SetError("Could not allocate memory for a copy of the font data (%.*s)", c.int(len(reason)), raw_data(reason))
-		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
+		report_error("could not load font from %d bytes at size %g: could not allocate memory for its data (%v)", len(data), size, allocation_error)
 		return nil
 	}
 
 	source_io := sdl.IOFromConstMem(raw_data(source_bytes), uint(len(source_bytes)))
 	if source_io == nil {
 		delete(source_bytes, Runtime.allocator)
-		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
+		report_error("could not load font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
 		return nil
 	}
 
@@ -657,13 +652,13 @@ load_font_from_memory :: proc(data: []u8, size: f32) -> ^Font {
 	if handle == nil {
 		_ = sdl.CloseIO(source_io)
 		delete(source_bytes, Runtime.allocator)
-		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
+		report_error("could not load font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
 		return nil
 	}
 
 	font := font_create(handle, size, source_io, source_bytes)
 	if font == nil {
-		fmt.eprintfln("ngdk.load_font: could not load a font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
+		report_error("could not load font from %d bytes at size %g: %s", len(data), size, sdl.GetError())
 	}
 	return font
 }
@@ -815,7 +810,7 @@ glyph_metrics :: proc(codepoint: rune, font: ^Font = nil) -> (min_x: f32, max_x:
 	native_min_y, native_max_y: c.int
 	native_advance: c.int
 	if !ttf.GetGlyphMetrics(font.handle, u32(codepoint), &native_min_x, &native_max_x, &native_min_y, &native_max_y, &native_advance) {
-		fmt.eprintfln("ngdk.glyph_metrics: could not get metrics for U+%04X: %s", u32(codepoint), sdl.GetError())
+		report_error("could not get metrics for glyph U+%04X: %s", u32(codepoint), sdl.GetError())
 		return
 	}
 	return f32(native_min_x) / Window.dpi_scale, f32(native_max_x) / Window.dpi_scale, f32(native_min_y) / Window.dpi_scale, f32(native_max_y) / Window.dpi_scale, f32(native_advance) / Window.dpi_scale

@@ -30,7 +30,15 @@ Private status results serve the library's own control flow. Returning failure t
 
 ## Diagnostics
 
-Use `fmt.eprintln` or `fmt.eprintfln` to report failures to stderr. A visible or captured terminal is the expected development environment.
+Use the private `report_error` procedure in `ngdk.odin` for reported failures. It formats the message, publishes it through `sdl.SetError` and prints the stored message to stderr. A visible or captured terminal is the expected development environment.
+
+Printed and retrievable diagnostics have the same wording:
+
+```text
+ngdk: could not load texture 'player.png': <native reason>
+```
+
+Call sites supply the failed operation, relevant input and reason. The reporter adds `ngdk:`. Describe the operation rather than requiring a procedure name in every diagnostic.
 
 A diagnostic should identify:
 
@@ -38,21 +46,27 @@ A diagnostic should identify:
 - Relevant input, such as an asset path.
 - The reason for failure.
 
-When SDL reports failure, obtain its diagnostic through `sdl.GetError()` immediately. The native return value establishes failure; the error string explains it. Never use the presence of an SDL error string as a failure test.
+When SDL reports failure, pass its reason from `sdl.GetError()` immediately. The native return value establishes failure; the error string explains it. For a failure originating in Odin or NGDK, supply the actual local reason instead of appending an unrelated old SDL error.
 
 Report a failure once, at the point where sufficient context is available.
 
+Private routines may set an unprefixed cause through `sdl.SetError` without printing when their caller supplies the useful context. For example, `font_create` supplies a cause; its caller reports the path or byte count and font size. Do not report at both levels or wrap an already-published diagnostic again.
+
+The reporter formats borrowed native reasons into independent storage before replacing SDL's error buffer. Use a fixed native format string when publishing. Its temporary C string is allocated and released through Odin's standard heap allocator, independently of the caller's allocator and NGDK's resource allocator. SDL owns the retained copy. `SetError` returns false by convention; its result is not a publication-success flag.
+
+The stored message has no added trailing newline. Printing adds the output newline.
+
 ## Error retrieval
 
-`ngdk.get_error()` returns the failure reason as an Odin `string`, borrowing SDL's error storage. NGDK and direct SDL calls share this storage; NGDK does not maintain a separate last-error value. The printed diagnostic adds the operation and relevant input to that reason.
+`ngdk.get_error()` returns the latest diagnostic as an Odin `string`, borrowing SDL's error storage. After a reported NGDK failure, this is the complete `ngdk:` message, including the operation, relevant input and reason. NGDK and direct SDL calls share this storage; direct SDL calls can replace it with a native message.
 
 - Retrieve the explanation immediately after an operation returns a failure value, such as `nil`.
-- Successful operations do not necessarily clear the message. Later SDL/NGDK calls can replace it, even when they succeed. Never use the presence of a message as a failure test.
+- Successful operations do not deliberately clear the message. Later SDL/NGDK calls can replace it, even when they succeed. Never use the presence of a message as a failure test.
 - Copy the string with `strings.clone` if it must survive further SDL/NGDK calls. The caller owns that copy and releases it when finished.
 
-An operation returning operational failure must leave a relevant explanation in this shared storage. Preserve native SDL explanations. For failures originating in NGDK, use `sdl.SetError` before reporting and returning failure. Cleanup and reporting must not replace the explanation before the caller can retrieve it.
+A public operation returning operational failure must leave its complete diagnostic in this shared storage. Preserve native reasons within that message. Cleanup must not replace the explanation before the caller can retrieve it.
 
-Programming errors use `ensure` or `panic`; they do not need to populate error storage. Essential startup failures report and exit rather than return failure.
+Earned checks using `ensure` or `panic` retain their existing behavior outside the reporter. Existing nonfatal diagnostics, such as invalid mouse-button queries, use the reporter and retain their existing empty result. Essential startup failures call the reporter and then exit rather than return failure.
 
 These lifetime and retrieval rules follow [SDL_GetError](https://wiki.libsdl.org/SDL3/SDL_GetError). Library-originated messages use [SDL_SetError](https://wiki.libsdl.org/SDL3/SDL_SetError).
 
@@ -80,7 +94,7 @@ Use `ensure(condition, message)` for mandatory precondition or invariant checks.
 
 Checks must still earn their existence. This convention does not require validation of every argument or duplicate checks for failures excluded by established preconditions.
 
-Use a diagnostic followed by `os.exit(1)` for explicitly terminal operational failures.
+Use `report_error` followed by `os.exit(1)` for explicitly terminal operational failures. The reporter itself returns normally and does not choose control flow.
 
 `assert` is for optional development-time verification. It can be removed with `-disable-assert`; `ensure` remains active. Do not rely on removable assertions for mandatory failure handling.
 

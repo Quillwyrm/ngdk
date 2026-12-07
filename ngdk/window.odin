@@ -1,7 +1,6 @@
 package ngdk
 
 import "core:c"
-import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:strings"
@@ -47,17 +46,17 @@ apply_window_dpi :: proc(scale: f32) {
 	target, _ := sdl.GetRenderTarget(SDL_Renderer).(^Texture)
 	if target != nil {
 		if !sdl.SetRenderTarget(SDL_Renderer, nil) {
-			fmt.eprintln("ngdk: could not select the window to change its display scale:", sdl.GetError())
+			report_error("could not select window to change its display scale: %s", sdl.GetError())
 			os.exit(1)
 		}
 	}
 	if !sdl.SetRenderScale(SDL_Renderer, scale, scale) {
-		fmt.eprintfln("ngdk: could not apply window drawing scale %g: %s", scale, sdl.GetError())
+		report_error("could not apply window drawing scale %g: %s", scale, sdl.GetError())
 		os.exit(1)
 	}
 	if target != nil {
 		if !sdl.SetRenderTarget(SDL_Renderer, target) {
-			fmt.eprintln("ngdk: could not restore the texture drawing target after changing display scale:", sdl.GetError())
+			report_error("could not restore texture drawing target after changing display scale: %s", sdl.GetError())
 			os.exit(1)
 		}
 	}
@@ -228,14 +227,14 @@ set_auto_dpi :: proc(enabled: bool) {
 set_window_size :: proc(#no_broadcast size: [2]i32) {
 	native_size := cast([2]f32)size / window_coordinate_scale()
 	if !sdl.SetWindowSize(SDL_Window, c.int(math.round(native_size.x)), c.int(math.round(native_size.y))) {
-		fmt.eprintfln("ngdk.set_window_size: could not resize window to %d x %d: %s", size.x, size.y, sdl.GetError())
+		report_error("could not resize window to %dx%d: %s", size.x, size.y, sdl.GetError())
 	}
 }
 
 // Request a desktop position of {x, y}.
 set_window_position :: proc(#no_broadcast pos: [2]i32) {
 	if !sdl.SetWindowPosition(SDL_Window, pos.x, pos.y) {
-		fmt.eprintfln("ngdk.set_window_position: could not move window to {%d, %d}: %s", pos.x, pos.y, sdl.GetError())
+		report_error("could not move window to {%d, %d}: %s", pos.x, pos.y, sdl.GetError())
 	}
 }
 
@@ -243,7 +242,7 @@ set_window_position :: proc(#no_broadcast pos: [2]i32) {
 set_window_title :: proc(title: string) {
 	title_c, allocation_error := strings.clone_to_cstring(title, Runtime.allocator)
 	if allocation_error != nil {
-		fmt.eprintfln("ngdk.set_window_title: could not allocate the window title (%v).", allocation_error)
+		report_error("could not allocate memory for the window title (%v)", allocation_error)
 		return
 	}
 	defer delete(title_c, Runtime.allocator)
@@ -255,27 +254,27 @@ set_window_title :: proc(title: string) {
 set_window_icon :: proc(path: string) {
 	path_c, allocation_error := strings.clone_to_cstring(path, Runtime.allocator)
 	if allocation_error != nil {
-		fmt.eprintfln("ngdk.set_window_icon: could not allocate the icon path for '%s' (%v).", path, allocation_error)
+		report_error("could not load window icon '%s': could not allocate memory for its path (%v)", path, allocation_error)
 		return
 	}
 	defer delete(path_c, Runtime.allocator)
 
 	icon := image.Load(path_c)
 	if icon == nil {
-		fmt.eprintfln("ngdk.set_window_icon: could not load icon '%s': %s", path, sdl.GetError())
+		report_error("could not load window icon '%s': %s", path, sdl.GetError())
 		return
 	}
 	defer sdl.DestroySurface(icon)
 
 	if !sdl.SetWindowIcon(SDL_Window, icon) {
-		fmt.eprintfln("ngdk.set_window_icon: could not apply icon '%s': %s", path, sdl.GetError())
+		report_error("could not apply window icon '%s': %s", path, sdl.GetError())
 	}
 }
 
 // Switch between fullscreen and windowed modes.
 set_window_fullscreen :: proc(enabled: bool) {
 	if !sdl.SetWindowFullscreen(SDL_Window, enabled) {
-		fmt.eprintfln("ngdk.set_window_fullscreen: could not %s fullscreen: %s", "enable" if enabled else "disable", sdl.GetError())
+		report_error("could not %s fullscreen: %s", "enable" if enabled else "disable", sdl.GetError())
 	}
 }
 
@@ -292,21 +291,21 @@ set_window_resizable :: proc(enabled: bool) {
 // Maximize the window. The window must be resizable.
 maximize_window :: proc() {
 	if !sdl.MaximizeWindow(SDL_Window) {
-		fmt.eprintln("ngdk.maximize_window: could not maximize window:", sdl.GetError())
+		report_error("could not maximize window: %s", sdl.GetError())
 	}
 }
 
 // Minimize the window.
 minimize_window :: proc() {
 	if !sdl.MinimizeWindow(SDL_Window) {
-		fmt.eprintln("ngdk.minimize_window: could not minimize window:", sdl.GetError())
+		report_error("could not minimize window: %s", sdl.GetError())
 	}
 }
 
 // Restore the window from a minimized or maximized state.
 restore_window :: proc() {
 	if !sdl.RestoreWindow(SDL_Window) {
-		fmt.eprintln("ngdk.restore_window: could not restore window:", sdl.GetError())
+		report_error("could not restore window: %s", sdl.GetError())
 	}
 }
 
@@ -329,7 +328,7 @@ set_cursor :: proc(shape: sdl.SystemCursor) {
 	if cursor == nil {
 		cursor = sdl.CreateSystemCursor(shape)
 		if cursor == nil {
-			fmt.eprintfln("ngdk.set_cursor: could not create system cursor %v: %s", shape, sdl.GetError())
+			report_error("could not create system cursor %v: %s", shape, sdl.GetError())
 			return
 		}
 		Window.system_cursors[shape] = cursor

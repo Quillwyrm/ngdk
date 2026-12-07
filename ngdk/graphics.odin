@@ -1,7 +1,6 @@
 package ngdk
 
 import "core:c"
-import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 import "core:os"
@@ -206,16 +205,14 @@ window_to_local :: proc(#no_broadcast point: [2]f32) -> [2]f32 {
 load_texture_from_file :: proc(path: string) -> ^Texture {
 	path_c, allocation_error := strings.clone_to_cstring(path, Runtime.allocator)
 	if allocation_error != nil {
-		reason, _ := fmt.enum_value_to_string(allocation_error)
-		sdl.SetError("Could not allocate memory for the texture path (%.*s)", c.int(len(reason)), raw_data(reason))
-		fmt.eprintfln("ngdk.load_texture: could not load '%s': %s", path, sdl.GetError())
+		report_error("could not load texture '%s': could not allocate memory for its path (%v)", path, allocation_error)
 		return nil
 	}
 	defer delete(path_c, Runtime.allocator)
 
 	texture := image.LoadTexture(SDL_Renderer, path_c)
 	if texture == nil {
-		fmt.eprintfln("ngdk.load_texture: could not load '%s': %s", path, sdl.GetError())
+		report_error("could not load texture '%s': %s", path, sdl.GetError())
 	}
 	return texture
 }
@@ -225,13 +222,13 @@ load_texture_from_file :: proc(path: string) -> ^Texture {
 load_texture_from_memory :: proc(data: []u8) -> ^Texture {
 	stream := sdl.IOFromConstMem(raw_data(data), uint(len(data)))
 	if stream == nil {
-		fmt.eprintfln("ngdk.load_texture: could not load an image from %d bytes: %s", len(data), sdl.GetError())
+		report_error("could not load texture from %d bytes: %s", len(data), sdl.GetError())
 		return nil
 	}
 
 	texture := image.LoadTexture_IO(SDL_Renderer, stream, true)
 	if texture == nil {
-		fmt.eprintfln("ngdk.load_texture: could not load an image from %d bytes: %s", len(data), sdl.GetError())
+		report_error("could not load texture from %d bytes: %s", len(data), sdl.GetError())
 	}
 	return texture
 }
@@ -247,7 +244,7 @@ load_texture :: proc {
 create_texture :: proc(#no_broadcast size: [2]i32) -> ^Texture {
 	texture := sdl.CreateTexture(SDL_Renderer, .RGBA32, .STATIC, size.x, size.y)
 	if texture == nil {
-		fmt.eprintfln("ngdk.create_texture: could not create a %d x %d texture: %s", size.x, size.y, sdl.GetError())
+		report_error("could not create %dx%d texture: %s", size.x, size.y, sdl.GetError())
 	}
 	return texture
 }
@@ -276,7 +273,7 @@ update_texture :: proc(texture: ^Texture, pixels: []Color, region: Maybe(sdl.Rec
 	ensure(row_bytes <= i64(max(c.int)), "ngdk.update_texture: update region is too wide for SDL's row pitch; upload narrower regions.")
 
 	if !sdl.UpdateTexture(texture, &dst, raw_data(pixels), c.int(row_bytes)) {
-		fmt.eprintfln("ngdk.update_texture: could not upload region {%d, %d, %d, %d}: %s", dst.x, dst.y, dst.w, dst.h, sdl.GetError())
+		report_error("could not upload texture region {%d, %d, %d, %d}: %s", dst.x, dst.y, dst.w, dst.h, sdl.GetError())
 	}
 }
 
@@ -295,7 +292,7 @@ destroy_texture :: proc(texture: ^Texture) {
 create_render_target :: proc(#no_broadcast size: [2]i32) -> ^Texture {
 	texture := sdl.CreateTexture(SDL_Renderer, .RGBA32, .TARGET, size.x, size.y)
 	if texture == nil {
-		fmt.eprintfln("ngdk.create_render_target: could not create a %d x %d render target: %s", size.x, size.y, sdl.GetError())
+		report_error("could not create %dx%d render target: %s", size.x, size.y, sdl.GetError())
 	}
 	return texture
 }
@@ -305,7 +302,7 @@ set_render_target :: proc(texture: ^Texture) {
 	ensure(Gfx.clip_depth == 0 || texture == Gfx.clip_target, "ngdk.set_render_target: end the clipping scopes before selecting another render target.")
 
 	if !sdl.SetRenderTarget(SDL_Renderer, texture) {
-		fmt.eprintln("ngdk.set_render_target: could not select the render target:", sdl.GetError())
+		report_error("could not select render target: %s", sdl.GetError())
 		os.exit(1)
 	}
 }
@@ -340,7 +337,7 @@ clip_begin :: proc(rect: sdl.Rect) {
 
 	// An enabled empty rectangle clips everything. Passing nil would disable clipping.
 	if !sdl.SetRenderClipRect(SDL_Renderer, &effective) {
-		fmt.eprintln("ngdk.clip_begin: could not apply the clipping rectangle:", sdl.GetError())
+		report_error("could not apply clipping rectangle: %s", sdl.GetError())
 		os.exit(1)
 	}
 	Gfx.clip_depth += 1
@@ -358,7 +355,7 @@ clip_end :: proc() {
 		rect = &saved_rect
 	}
 	if !sdl.SetRenderClipRect(SDL_Renderer, rect) {
-		fmt.eprintln("ngdk.clip_end: could not restore the clipping rectangle:", sdl.GetError())
+		report_error("could not restore clipping rectangle: %s", sdl.GetError())
 		os.exit(1)
 	}
 	Gfx.clip_depth -= 1
@@ -394,11 +391,11 @@ draw_rect :: proc(rect: sdl.FRect, rotation: f32 = 0, origin: [2]f32 = 0) {
 
 	// Untextured geometry uses the renderer's blend mode.
 	if !sdl.SetRenderDrawBlendMode(SDL_Renderer, Gfx.blend_mode) {
-		fmt.eprintfln("ngdk.draw_rect: could not apply draw blend mode %v: %s", Gfx.blend_mode, sdl.GetError())
+		report_error("could not apply draw blend mode %v for rectangle: %s", Gfx.blend_mode, sdl.GetError())
 		return
 	}
 	if !sdl.RenderGeometry(SDL_Renderer, nil, raw_data(vertices[:]), 4, raw_data(indices[:]), 6) {
-		fmt.eprintln("ngdk.draw_rect: could not submit rectangle geometry:", sdl.GetError())
+		report_error("could not draw rectangle: %s", sdl.GetError())
 	}
 }
 
@@ -443,11 +440,11 @@ draw_texture_region :: proc(texture: ^Texture, src: sdl.Rect, #no_broadcast pos:
 	indices := [6]c.int{0, 1, 2, 0, 2, 3}
 
 	if !sdl.SetTextureBlendMode(texture, Gfx.blend_mode) {
-		fmt.eprintfln("ngdk.draw_texture_region: could not apply draw blend mode %v: %s", Gfx.blend_mode, sdl.GetError())
+		report_error("could not apply draw blend mode %v for texture drawing: %s", Gfx.blend_mode, sdl.GetError())
 		return
 	}
 	if !sdl.RenderGeometry(SDL_Renderer, texture, raw_data(vertices[:]), 4, raw_data(indices[:]), 6) {
-		fmt.eprintln("ngdk.draw_texture_region: could not draw the texture region:", sdl.GetError())
+		report_error("could not draw texture region: %s", sdl.GetError())
 	}
 }
 
@@ -468,7 +465,7 @@ draw_texture :: proc(texture: ^Texture, #no_broadcast pos: [2]f32, scale: [2]f32
 render_clear :: proc(color: Color) {
 	_ = sdl.SetRenderDrawColor(SDL_Renderer, expand_values(color))
 	if !sdl.RenderClear(SDL_Renderer) {
-		fmt.eprintln("ngdk.render_clear: could not clear the rendering target:", sdl.GetError())
+		report_error("could not clear render target: %s", sdl.GetError())
 	}
 }
 

@@ -2,6 +2,7 @@
 // Update establishes input and timing; the application owns its loop, simulation and drawing.
 package ngdk
 
+import "base:runtime"
 import "core:c"
 import "core:fmt"
 import "core:math"
@@ -37,7 +38,18 @@ Runtime := struct {
 
 // Diagnostics -----------------------------------------------------------------------------------
 
-// Return the current error message.
+// Publish and print one diagnostic, formatting borrowed native reasons before replacing SDL's storage.
+@(private)
+report_error :: proc(format: string, args: ..any) {
+	allocator := runtime.heap_allocator()
+	body := fmt.caprintf(format, ..args, allocator = allocator)
+	defer delete(body, allocator)
+
+	sdl.SetError("ngdk: %s", body)
+	fmt.eprintln(sdl.GetError())
+}
+
+// Return the latest diagnostic, borrowing SDL's error storage.
 // Copy the string to retain it across later calls.
 get_error :: proc() -> string {
 	return string(sdl.GetError())
@@ -163,13 +175,13 @@ init :: proc(title: string, #no_broadcast window_size: [2]i32, window_flags: sdl
 
 	title_c, allocation_error := strings.clone_to_cstring(title, Runtime.allocator)
 	if allocation_error != nil {
-		fmt.eprintfln("ngdk.init: could not allocate the window title (%v).", allocation_error)
+		report_error("could not allocate memory for the window title (%v)", allocation_error)
 		os.exit(1)
 	}
 	defer delete(title_c, Runtime.allocator)
 
 	if !sdl.CreateWindowAndRenderer(title_c, window_size.x, window_size.y, window_flags + sdl.WINDOW_HIGH_PIXEL_DENSITY, &SDL_Window, &SDL_Renderer) {
-		fmt.eprintln("ngdk.init: could not create the window and renderer:", sdl.GetError())
+		report_error("could not create window and renderer: %s", sdl.GetError())
 		os.exit(1)
 	}
 
@@ -187,7 +199,7 @@ init :: proc(title: string, #no_broadcast window_size: [2]i32, window_flags: sdl
 	Gfx.transform_stack[0] = 1
 
 	if !ttf.Init() {
-		fmt.eprintln("ngdk.init: could not initialize font rendering:", sdl.GetError())
+		report_error("could not initialize font rendering: %s", sdl.GetError())
 		os.exit(1)
 	}
 
@@ -205,25 +217,25 @@ init :: proc(title: string, #no_broadcast window_size: [2]i32, window_flags: sdl
 	requested_size := [2]c.int{c.int(math.round(native_size.x)), c.int(math.round(native_size.y))}
 	if requested_size != window_size {
 		if !sdl.SetWindowSize(SDL_Window, requested_size.x, requested_size.y) {
-			fmt.eprintfln("ngdk.init: could not request initial window size %d x %d: %s", window_size.x, window_size.y, sdl.GetError())
+			report_error("could not request initial window size %dx%d: %s", window_size.x, window_size.y, sdl.GetError())
 		}
 	}
 
 	default_font_bytes :: #load("assets/EnterCommand.ttf")
 	font_stream := sdl.IOFromConstMem(raw_data(default_font_bytes), len(default_font_bytes))
 	if font_stream == nil {
-		fmt.eprintln("ngdk.init: could not open the built-in font data:", sdl.GetError())
+		report_error("could not open built-in font data: %s", sdl.GetError())
 		os.exit(1)
 	}
 	font_handle := ttf.OpenFontIO(font_stream, true, 16 * Window.dpi_scale)
 	if font_handle == nil {
-		fmt.eprintln("ngdk.init: could not open the built-in font:", sdl.GetError())
+		report_error("could not open built-in font: %s", sdl.GetError())
 		os.exit(1)
 	}
 	// TODO: decide if i care about setting default font filter
 	Text.default_font = font_create(font_handle, 16)
 	if Text.default_font == nil {
-		fmt.eprintln("ngdk.init: could not prepare the built-in font:", sdl.GetError())
+		report_error("could not prepare built-in font: %s", sdl.GetError())
 		os.exit(1)
 	}
 	Text.font = Text.default_font

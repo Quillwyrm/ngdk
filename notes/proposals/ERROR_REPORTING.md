@@ -1,6 +1,6 @@
 # Contextual error reporting
 
-**Status:** proposal. This document does not change the source or current error policy.
+**Status:** implemented in `ngdk/`, with the error policy and runtime reference updated. Incorporates the accepted standard-heap allocator refinement.
 
 Based on [eerd.pdf](C:/Users/theja/Desktop/eerd.pdf), the current [source](../../ngdk/), [AGENTS.md](../../AGENTS.md), [error conventions](../../docs/error%20conventions.md) and [review checklist](../../docs/review%20checklist.md).
 
@@ -57,8 +57,9 @@ Place one private procedure in the existing Diagnostics section, before `get_err
 // Publish and print one diagnostic, formatting borrowed native reasons before replacing SDL's storage.
 @(private)
 report_error :: proc(format: string, args: ..any) {
-	body := fmt.caprintf(format, ..args)
-	defer delete(body)
+	allocator := runtime.heap_allocator()
+	body := fmt.caprintf(format, ..args, allocator = allocator)
+	defer delete(body, allocator)
 
 	sdl.SetError("ngdk: %s", body)
 	fmt.eprintln(sdl.GetError())
@@ -69,7 +70,9 @@ It receives an Odin format string and arguments, formats the variable message bo
 
 Printing `sdl.GetError()` after publication ensures stderr uses the actual stored message. The stored diagnostic has no added trailing newline; `eprintln` supplies the output newline.
 
-The existing imports in `ngdk.odin` already provide the required APIs. The implementation of [fmt.caprintf](C:/code/tools/Odin/core/fmt/fmt.odin:400) supplies a null-terminated allocation using `context.allocator`. The existing Odin `delete(cstring)` operation releases it through that allocator. This is call-local formatting storage, rather than a retained NGDK resource. It does not use the caller's temporary allocator or require a frame reset.
+Import `base:runtime` in `ngdk.odin` for Odin's [standard heap allocator](C:/code/tools/Odin/base/runtime/heap_allocator.odin:6). Pass that allocator explicitly to [fmt.caprintf](C:/code/tools/Odin/core/fmt/fmt.odin:400) and `delete`. This keeps diagnostic formatting independent of a caller's exhausted arena, panic allocator or allocator without individual frees, and independent of NGDK's resource allocator.
+
+The formatted C string is call-local storage. SDL retains its own copy; no additional allocator state or frame reset is required. This does not introduce a recovery system for exhaustion of the standard heap itself.
 
 ### Independent formatting is necessary
 
@@ -187,9 +190,17 @@ Use temporary calls in the existing example to verify:
 
 Inspect the migration for duplicate prefixes, repeated reporting and new error-state clearing. Restore the example, remove scratch output and rebuild its normal executable. No test suite or separate harness is part of this refinement.
 
+### Verification completed
+
+The library check and hello example build pass. Temporary calls in the existing example verified five printed and retrieved diagnostics matched exactly: missing texture and font files, invalid encoded font data, an invalid mouse button and a long missing-file path. The longest message contained 2,923 characters; percent signs were preserved.
+
+The missing-texture report also completed with the caller's panic allocator active. The invalid-font diagnostic preserved the independently captured native reason through stream cleanup. Direct SDL error replacement and retention of an owned copy behaved as documented.
+
+The original example source was restored, its executable rebuilt, and the scratch executable and output removed.
+
 ## Inferred implementation choices
 
-1. Use `fmt.caprintf` with the ordinary `context.allocator` for the call-local message body, followed by `delete`. Persistent resource allocation continues following `Runtime.allocator`. No additional allocator configuration or diagnostic-allocation recovery system is proposed.
+1. Select Odin's standard heap allocator locally for the call-local message body, passing it explicitly to both `fmt.caprintf` and `delete`. This incorporates the accepted allocator refinement after review. Persistent resource allocation continues following `Runtime.allocator`; no additional allocator configuration or diagnostic-allocation recovery system is introduced.
 2. Materialize all variable content before publication, then add the fixed prefix with `sdl.SetError("ngdk: %s", body)`. This is the smaller alias-safe form of the PDF's separately formatted message followed by a literal-format `SetError` call; the diagnostic contract is identical.
 3. Include the existing invalid mouse-button diagnostic in the shared publication convention while preserving its current nonfatal behavior.
 4. Retain private cause-only `SetError` calls where the current caller supplies context and reports once. Publication of the complete diagnostic occurs before the public operation returns failure.

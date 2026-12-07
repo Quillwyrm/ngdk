@@ -171,6 +171,8 @@ Registers a callback that returns `true` to allow quitting or `false` to cancel.
 get_error() -> string
 ```
 
-Returns the current SDL error message as a borrowed string. Read it immediately after an operation reports failure. Successful calls do not necessarily clear the message, and later calls may replace it. A nonempty message alone does not indicate failure.
+Returns the latest diagnostic as a borrowed string from SDL's error storage. Reported library failures include the operation, relevant inputs and reason, prefixed with `ngdk:`. Direct SDL calls share the storage and can replace it with a native message.
+
+Read it immediately after an operation reports failure. Successful calls do not deliberately clear the message, and later calls may replace it. A nonempty message alone does not indicate failure.
 
 Copy the string to retain it across later calls.

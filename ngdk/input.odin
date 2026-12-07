@@ -1,6 +1,5 @@
 package ngdk
 
-import "core:fmt"
 import "core:os"
 import sdl "vendor:sdl3"
 
@@ -205,7 +204,7 @@ keycode_from_sdl :: proc(keycode: sdl.Keycode) -> Keycode {
 @(private)
 mouse_button_mask :: proc(button: int) -> u32 {
 	if button < 1 || button > 32 {
-		fmt.eprintfln("ngdk mouse query: invalid button %d; expected 1..32 (left=1, right=2, middle=3).", button)
+		report_error("invalid mouse button %d; expected 1..32 (left=1, right=2, middle=3)", button)
 		return 0
 	}
 
@@ -266,7 +265,7 @@ input_handle_event :: proc(event: sdl.Event) {
 		if sdl.TextInputActive(SDL_Window) {
 			_, allocation_error := append(&Input.text_buffer, string(event.text.text))
 			if allocation_error != nil {
-				fmt.eprintfln("ngdk.update: could not store committed text input (%v).", allocation_error)
+				report_error("could not allocate memory for committed text input (%v)", allocation_error)
 				os.exit(1)
 			}
 		}
@@ -356,7 +355,7 @@ mouse_wheel_delta :: proc() -> [2]f32 {
 // Start collecting UTF-8 text for text_input.
 start_text_input :: proc() {
 	if !sdl.StartTextInput(SDL_Window) {
-		fmt.eprintln("ngdk.start_text_input: could not enable text input:", sdl.GetError())
+		report_error("could not start text input: %s", sdl.GetError())
 	}
 }
 
