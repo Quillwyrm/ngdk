@@ -1,6 +1,6 @@
 # Future exploration
 
-Open research topics, not implementation commitments. The [implementation overview](../docs/implementation.md) describes the current code; [VISION.md](../VISION.md) describes its purpose.
+Open research topics, not implementation commitments. The [implementation overview](../docs/dev/implementation.md) describes the current code; [project vision](../docs/dev/vision.md) describes its purpose.
 
 ## Rendering and display
 

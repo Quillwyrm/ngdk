@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="ngdk%20logo.png" alt="NGDK logo" width="180">
+  <img src="docs/assets/logo.png" alt="NGDK logo" width="180">
 </p>
 
 # Nimble Game Dev Kit

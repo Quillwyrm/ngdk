@@ -1,20 +1,20 @@
 # Implementation overview
 
-Nimble Game Dev Kit (NGDK) is one Odin package in [ngdk/](../ngdk/), with one window and renderer used on the main thread. The application owns its loop, simulation and drawing order.
+Nimble Game Dev Kit (NGDK) is one Odin package in [ngdk/](../../ngdk/), with one window and renderer used on the main thread. The application owns its loop, simulation and drawing order.
 
-The [API reference](ref/api_ref.md) records the public surface. [Error conventions](<error conventions.md>) describe failure handling, and [the project vision](../VISION.md) describes the intended scope.
+The [API reference](../ref/api_ref.md) records the public surface. [Error conventions](<error conventions.md>) describe failure handling, and [the project vision](vision.md) describes the intended scope.
 
 ## Source layout
 
 | Source | Responsibility |
 |---|---|
-| [ngdk.odin](../ngdk/ngdk.odin) | Native window and renderer, initialization and shutdown, timing, event and quit handlers, renderer defaults |
-| [graphics.odin](../ngdk/graphics.odin) | Drawing state, transform scopes, coordinate conversion, texture resources and uploads, render targets, clipping, drawing and presentation |
-| [text.odin](../ngdk/text.odin) | Font resources, glyph metrics and atlas images, line planning, measurement and text geometry |
-| [input.odin](../ngdk/input.odin) | Logical key translation, keyboard and mouse queries, committed text input |
-| [gamepad.odin](../ngdk/gamepad.odin) | Controller slots, buttons, sticks, triggers, identification and rumble |
-| [window.odin](../ngdk/window.odin) | Window properties, transition events and controls, system cursor cache |
-| [system.odin](../ngdk/system.odin) | Clipboard text and URL operations |
+| [ngdk.odin](../../ngdk/ngdk.odin) | Native window and renderer, initialization and shutdown, timing, event and quit handlers, renderer defaults |
+| [graphics.odin](../../ngdk/graphics.odin) | Drawing state, transform scopes, coordinate conversion, texture resources and uploads, render targets, clipping, drawing and presentation |
+| [text.odin](../../ngdk/text.odin) | Font resources, glyph metrics and atlas images, line planning, measurement and text geometry |
+| [input.odin](../../ngdk/input.odin) | Logical key translation, keyboard and mouse queries, committed text input |
+| [gamepad.odin](../../ngdk/gamepad.odin) | Controller slots, buttons, sticks, triggers, identification and rumble |
+| [window.odin](../../ngdk/window.odin) | Window properties, transition events and controls, system cursor cache |
+| [system.odin](../../ngdk/system.odin) | Clipboard text and URL operations |
 
 ## State and frame flow
 

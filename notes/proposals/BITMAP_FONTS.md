@@ -4,7 +4,7 @@
 
 The stream-ownership and allocation-failure guidance below is superseded by [FAILURE_POLICY_REFINEMENT.md](FAILURE_POLICY_REFINEMENT.md).
 
-Based on [bmpf.pdf](C:/Users/theja/Desktop/bmpf.pdf), [bmpf2.pdf](C:/Users/theja/Desktop/bmpf2.pdf), [bmp3.pdf](C:/Users/theja/Desktop/bmp3.pdf), the subsequent review, and the current [text implementation](../../ngdk/text.odin). [AGENTS.md](../../AGENTS.md), the [review checklist](../../docs/review%20checklist.md) and [error conventions](../../docs/error%20conventions.md) govern the implementation. Choices beyond the discussions are collected at the bottom.
+Based on [bmpf.pdf](C:/Users/theja/Desktop/bmpf.pdf), [bmpf2.pdf](C:/Users/theja/Desktop/bmpf2.pdf), [bmp3.pdf](C:/Users/theja/Desktop/bmp3.pdf), the subsequent review, and the current [text implementation](../../ngdk/text.odin). [AGENTS.md](../../AGENTS.md), the [review checklist](../review%20checklist.md) and [error conventions](../../docs/dev/error%20conventions.md) govern the implementation. Choices beyond the discussions are collected at the bottom.
 
 ## Contract
 

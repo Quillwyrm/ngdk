@@ -2,7 +2,7 @@
 
 **Status:** implemented in the source and maintained documentation, including the subsequent agreement to keep the font-filter question only in exploration notes.
 
-Based on the codebase audit, the subsequent GPT review, and the current source. Follow [AGENTS.md](../../AGENTS.md), the [review checklist](../../docs/review%20checklist.md) and the [error conventions](../../docs/error%20conventions.md).
+Based on the codebase audit, the subsequent GPT review, and the current source. Follow [AGENTS.md](../../AGENTS.md), the [review checklist](../review%20checklist.md) and the [error conventions](../../docs/dev/error%20conventions.md).
 
 ## Purpose
 
@@ -109,7 +109,7 @@ Make the following bounded corrections during implementation:
 
 | File | Correction |
 |---|---|
-| `docs/implementation.md` | Add the gamepad source entry and briefly describe fixed slots, retained transitions and trigger history. Distinguish lazy native glyphs from bitmap glyphs prepared at loading. Correct memory-font ownership: NGDK retains the source bytes; SDL_ttf owns and closes the stream. Closing the font precedes releasing the bytes. Remove the unsupported claim that NGDK retains file paths. Record terminal internal Odin allocation failure consistently with the existing error policy. |
+| `docs/dev/implementation.md` | Add the gamepad source entry and briefly describe fixed slots, retained transitions and trigger history. Distinguish lazy native glyphs from bitmap glyphs prepared at loading. Correct memory-font ownership: NGDK retains the source bytes; SDL_ttf owns and closes the stream. Closing the font precedes releasing the bytes. Remove the unsupported claim that NGDK retains file paths. Record terminal internal Odin allocation failure consistently with the existing error policy. |
 | `docs/ref/runtime.md` | Specify that native fonts capture the default texture filter when loaded; bitmap fonts start with nearest filtering. Changing the default does not alter existing fonts, including the built-in font. |
 | `docs/ref/graphics.md` | State that `render_present` reports failure and returns. Keep the instruction to restore the window target first. Clarify that coordinate conversions use the window's viewport, scale and logical presentation even while a texture target is selected, alongside the existing statement that they do not account for its later placement. |
 | `notes/EXPLORATION.md` | Remove the obsolete unresolved-HiDPI bullet and its broken link. Preserve the question about configuring the built-in font's filter. |
@@ -144,6 +144,6 @@ Completed validation: the package check, focused runtime pass and hello build pa
 
 1. **Exact unit names:** the rename table makes the agreed unit clarification concrete. It is an implementation naming choice, not a change in numeric representation or layout behavior.
 2. **Presentation wording and continuation:** use `could not present frame: <native reason>` and return normally, following the existing command-failure policy. No separate misuse check is inferred.
-3. **Documentation treatment:** synchronize the identified portions of `docs/implementation.md` rather than leave the overview marked stale. Keep historical proposals as historical records.
+3. **Documentation treatment:** synchronize the identified portions of `docs/dev/implementation.md` rather than leave the overview marked stale. Keep historical proposals as historical records.
 4. **Prototype retirement:** deleting `hpd.odin` is included as the resolution of the audit finding.
 5. **Filtering:** the agreed follow-up removes the source TODO and retains the question solely in exploration notes. No font-filter API decision is inferred.

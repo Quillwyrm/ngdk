@@ -2,7 +2,7 @@
 
 **Status:** implemented in the source, error policy, review checklist and API reference.
 
-Based on [theatre.pdf](C:/Users/theja/Desktop/theatre.pdf), the subsequent discussion, and the current source. Follow [AGENTS.md](../../AGENTS.md), the [review checklist](../../docs/review%20checklist.md) and the [error conventions](../../docs/error%20conventions.md).
+Based on [theatre.pdf](C:/Users/theja/Desktop/theatre.pdf), the subsequent discussion, and the current source. Follow [AGENTS.md](../../AGENTS.md), the [review checklist](../review%20checklist.md) and the [error conventions](../../docs/dev/error%20conventions.md).
 
 ## Purpose and reasoning
 
@@ -165,7 +165,7 @@ The shared `report_error` and `get_error` contract stays intact. Ordinary return
 
 ## Policy and reference updates during implementation
 
-Update [error conventions](../../docs/error%20conventions.md) alongside the source:
+Update [error conventions](../../docs/dev/error%20conventions.md) alongside the source:
 
 - Add the explicit terminal rule for checked internal Odin allocations and the caller-owned clipboard distinction.
 - Specify that the allocation rule takes precedence over the ordinary resource-load or command result at those allocation sites.
@@ -173,7 +173,7 @@ Update [error conventions](../../docs/error%20conventions.md) alongside the sour
 - Replace `font_create` as the cause-only reporting example with the bitmap capacity-mismatch path, which still has a useful returning cause.
 - Add the review principle: a known failure path does not establish a requirement to compensate for it. Identify the circumstance, consequence and benefit before accepting additional ownership or recovery responsibilities.
 
-Add the same short review principle to the [review checklist](../../docs/review%20checklist.md), without expanding it into a separate defensive-programming checklist.
+Add the same short review principle to the [review checklist](../review%20checklist.md), without expanding it into a separate defensive-programming checklist.
 
 In the maintained reference:
 

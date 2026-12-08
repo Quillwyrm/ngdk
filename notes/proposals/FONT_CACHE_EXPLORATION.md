@@ -89,6 +89,6 @@ A shared or evicting design may improve utilization or bound atlas size, while i
 - [SDL_ttf 3.2.2 source](https://github.com/libsdl-org/SDL_ttf/blob/release-3.2.2/src/SDL_ttf.c): `Find_GlyphByIndex`, `TTF_GetGlyphImageForIndex` and `TTF_GetGlyphKerning` establish native caching, surface copying and the pair-query path.
 - [Karl2D font cache](https://github.com/karl-zylinski/karl2d/blob/master/font_cache/font_cache.odin): related prior art for skyline packing, shared growth, kerning caching and compaction. Its dynamic-size resource model differs from NGDK's.
 - [Installed rectangle-packing bindings](C:/code/tools/Odin/vendor/stb/rect_pack/stb_rect_pack.odin): `vendor:stb/rect_pack` is available if comparing that implementation is useful. Its availability does not select it as a dependency.
-- [AGENTS.md](../../AGENTS.md) and [review checklist](../../docs/review%20checklist.md): assess ownership, retained state, helper boundaries and local readability alongside performance.
+- [AGENTS.md](../../AGENTS.md) and [review checklist](../review%20checklist.md): assess ownership, retained state, helper boundaries and local readability alongside performance.
 
 The eventual proposal should state which changes earn their cost, the resulting data and ownership, and which benefits were measured versus established from source. These notes prescribe no new cache fields, helper signatures or performance conclusions.
