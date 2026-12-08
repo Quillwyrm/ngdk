@@ -5,6 +5,7 @@ Font resources, UTF-8 text drawing, text layout, and font and glyph queries.
 ## Types and Layout
 
 * [`Font`](#font)
+* [Bitmap Glyph Mappings](#bitmap-glyph-mappings)
 * [Text Layout](#text-layout)
 
 ## Procedures
@@ -12,6 +13,7 @@ Font resources, UTF-8 text drawing, text layout, and font and glyph queries.
 **Font Resources**
 
 * [`load_font`](#load_font)
+* [`load_bitmap_font`](#load_bitmap_font)
 * [`destroy_font`](#destroy_font)
 
 **Text State**
@@ -46,21 +48,27 @@ Font resources, UTF-8 text drawing, text layout, and font and glyph queries.
 
 ### Font
 
-A font loaded at a fixed nominal size. Use the `^Font` returned by `load_font` rather than copying or constructing a font record.
+A fixed-size native font or an authored bitmap font. Use the `^Font` returned by [`load_font`](#load_font) or [`load_bitmap_font`](#load_bitmap_font) rather than copying or constructing a font record.
 
-`font.handle` is a borrowed `^ttf.Font` for native queries. Its native size and metrics reflect rasterization resolution and can differ from the nominal size and public metrics. Keep its rasterization settings unchanged, and use `destroy_font` to release the font resource.
+For native fonts, `font.handle` is a borrowed `^ttf.Font` for native queries. Its size and metrics reflect rasterization resolution and can differ from the nominal size and public metrics. Keep its rasterization settings unchanged. Bitmap fonts have a nil native handle and fixed `font.cell_size` dimensions. Use `destroy_font` to release either resource.
+
+## Bitmap Glyph Mappings
+
+`GLYPHS_ASCII` maps 95 printable ASCII characters, starting with space and ending with tilde. It is the default bitmap-font mapping.
+
+`GLYPHS_CP437` maps the graphical 256-cell DOS arrangement to Unicode, including the smileys, arrows and box-drawing characters. Its first cell is reserved for NUL. This describes atlas cell order; text passed to drawing and measurement remains UTF-8.
 
 ## Text Layout
 
 Text supports UTF-8, kerning and multiline layout. Complex text shaping is not supported. LF, CR and CRLF start new lines.
 
-Tabs use the font's tab glyph when available; otherwise they advance by four spaces. Missing characters use the font's replacement glyph.
+Tabs use the font's tab glyph when available; otherwise they advance by four spaces. Native fonts use their replacement glyph for missing characters. Bitmap fonts use mapped `?`, or an invisible one-cell advance if it is absent. Unmapped bitmap spaces always advance invisibly by one cell.
 
-Metrics and spacing use local drawing units. Automatic DPI handling adjusts font resolution while preserving nominal size. Drawing and measurement agree at the current density; pixel-grid rounding can slightly change measurements and wrapping after a display-scale change.
+Metrics and spacing use local drawing units. Automatic DPI handling adjusts native font resolution while preserving nominal size. Drawing and measurement agree at the current density; pixel-grid rounding can slightly change native measurements and wrapping after a display-scale change. Bitmap fonts keep their authored metrics: one image pixel occupies one unscaled drawing unit, regardless of display density. They have no pair kerning.
 
 ## Font Resources
 
-A built-in font is available after initialization. Loaded fonts can be released explicitly or left for shutdown. Color glyphs are not supported.
+A built-in font is available after initialization. Loaded fonts can be released explicitly or left for shutdown. Native color glyphs are not supported; bitmap atlases can contain colored RGBA images.
 
 ### load_font
 
@@ -72,6 +80,25 @@ load_font(data: []u8, size: f32) -> ^Font
 Loads a font file or encoded font bytes at a nominal `size` in points. Returns `nil` on failure. The font keeps the [default texture filter](runtime.md#set_default_texture_filter) selected when it is loaded. Release it early with [`destroy_font`](#destroy_font), or leave it for shutdown.
 
 The byte overload makes an owned copy, so the input slice can be released or reused after loading. `#load` can supply embedded font bytes directly.
+
+### load_bitmap_font
+
+```odin
+load_bitmap_font(path: string, cell_size: [2]i32, glyphs: string = GLYPHS_ASCII) -> ^Font
+load_bitmap_font(data: []u8, cell_size: [2]i32, glyphs: string = GLYPHS_ASCII) -> ^Font
+```
+
+Loads a fixed-cell font image. Each UTF-8 codepoint in `glyphs` maps to one cell, left to right and then top to bottom. Supply positive cell dimensions. Returns `nil` if the image cannot be loaded or has too few complete cells for the mapping.
+
+Every authored glyph uses the complete cell bounds and advances by the cell width. Unused cells and partial edge pixels are ignored. Repeated characters select their last cell. Explicitly mapped spaces and tabs use their authored cells; missing whitespace stays invisible.
+
+Bitmap fonts start with nearest filtering, independently of the default texture filter. They use the existing text drawing, wrapping, alignment, spacing and transform operations. The image bytes and mapping string can be released or reused after loading.
+
+```odin
+font := gd.load_bitmap_font("font.png", {8, 8})
+gd.set_font(font)
+gd.draw_text("HELLO WORLD", {20, 20}, 2)
+```
 
 ### destroy_font
 
@@ -191,7 +218,7 @@ Returns `0, 0` on a reported measurement failure.
 
 ## Font Metrics and Glyph Queries
 
-An omitted or `nil` font selects the current font. These queries return metrics in drawing units, without additional spacing or draw transforms.
+An omitted or `nil` font selects the current font. These queries return metrics in drawing units, without additional spacing or draw transforms. Bitmap fonts use their cell height for height, ascent and line skip, with zero descent.
 
 ### font_height
 
@@ -231,7 +258,7 @@ Returns the distance between consecutive baselines in drawing units, excluding a
 font_has_glyph(codepoint: rune, font: ^Font = nil) -> bool
 ```
 
-Returns whether the font itself contains `codepoint`. A replacement glyph does not count as a match.
+Returns whether the font itself contains `codepoint`. A replacement glyph does not count as a match. For bitmap fonts, only explicitly mapped characters count; synthesized spaces and tabs return false.
 
 ### glyph_metrics
 
@@ -239,4 +266,4 @@ Returns whether the font itself contains `codepoint`. A replacement glyph does n
 glyph_metrics(codepoint: rune, font: ^Font = nil) -> (min_x: f32, max_x: f32, min_y: f32, max_y: f32, advance: f32)
 ```
 
-Returns glyph bounds and horizontal advance in drawing units. Bounds are relative to the baseline, with Y increasing upward. The advance is not necessarily the width of the visible glyph. Returns five zeros and reports a diagnostic if the native query fails.
+Returns glyph bounds and horizontal advance in drawing units. Bounds are relative to the baseline, with Y increasing upward. The advance is not necessarily the width of the visible glyph. Bitmap fonts return their mapped or fallback cell metrics. Returns five zeros and reports a diagnostic if the native query fails.

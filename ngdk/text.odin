@@ -13,6 +13,21 @@ import ttf "vendor:sdl3/ttf"
 
 // Font resources --------------------------------------------------------------------------------
 
+// Printable ASCII in cell order, starting with space.
+GLYPHS_ASCII :: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+// Graphical CP437 in cell order, expressed as Unicode rather than encoded bytes.
+GLYPHS_CP437 :: "\x00☺☻♥♦♣♠•◘○◙♂♀♪♫☼" +
+	"►◄↕‼¶§▬↨↑↓→←∟↔▲▼" + GLYPHS_ASCII + "⌂" +
+	"ÇüéâäàåçêëèïîìÄÅ" +
+	"ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
+	"áíóúñÑªº¿⌐¬½¼¡«»" +
+	"░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
+	"└┴┬├─┼╞╟╚╔╩╦╠═╬╧" +
+	"╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
+	"αßΓπΣσµτΦΘΩδ∞φε∩" +
+	"≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0"
+
 @(private)
 MISSING_GLYPH_KEY :: rune(-1)
 
@@ -27,12 +42,15 @@ CachedGlyph :: struct {
 	src:     sdl.Rect,
 }
 
-// A font loaded at a fixed nominal size, with cached glyph metrics and images.
+// A native font loaded at a fixed size, or a fixed-cell bitmap font.
 Font :: struct {
 	handle: ^ttf.Font,
 	size:   f32,
 
-	// Memory-loaded fonts own the stream and bytes borrowed by the native font.
+	// Bitmap fonts have no native handle; their cells supply fixed metrics in drawing units.
+	cell_size: [2]i32,
+
+	// Memory-loaded native fonts own the stream and bytes borrowed by SDL_ttf.
 	source_io:    ^sdl.IOStream,
 	source_bytes: []u8,
 
@@ -44,7 +62,7 @@ Font :: struct {
 		row_height: c.int,
 	},
 
-	// Atlas pages created later keep the filter selected when loading the font.
+	// Generated native-font pages keep the filter selected when loading the font.
 	texture_filter: sdl.ScaleMode,
 }
 
@@ -87,7 +105,9 @@ font_release :: proc(font: ^Font) {
 	delete(font.atlases)
 	delete(font.glyphs)
 
-	ttf.CloseFont(font.handle)
+	if font.handle != nil {
+		ttf.CloseFont(font.handle)
+	}
 	if font.source_io != nil {
 		_ = sdl.CloseIO(font.source_io)
 	}
@@ -132,10 +152,112 @@ font_create :: proc(handle: ^ttf.Font, size: f32, source_io: ^sdl.IOStream = nil
 	return font
 }
 
+// Own the supplied texture, populate fixed cell metrics, then register the completed font.
+// Failure releases the texture and partial font, leaving a cause for the loading caller to report.
+@(private)
+create_bitmap_font :: proc(texture: ^Texture, cell_size: [2]i32, glyphs: string) -> ^Font {
+	columns := int(texture.w / cell_size.x)
+	rows := int(texture.h / cell_size.y)
+	glyph_count := utf8.rune_count_in_string(glyphs)
+	if glyph_count > columns * rows {
+		sdl.DestroyTexture(texture)
+		sdl.SetError("Image has %lld complete cells, but the mapping contains %lld characters", i64(columns * rows), i64(glyph_count))
+		return nil
+	}
+
+	font, allocation_error := new(Font, Runtime.allocator)
+	if allocation_error != nil {
+		sdl.DestroyTexture(texture)
+
+		reason, _ := fmt.enum_value_to_string(allocation_error)
+		sdl.SetError("Could not allocate memory for the font (%.*s)", c.int(len(reason)), raw_data(reason))
+		return nil
+	}
+	font.cell_size = cell_size
+
+	font.glyphs  = make(type_of(font.glyphs), Runtime.allocator)
+	font.atlases = make(type_of(font.atlases), Runtime.allocator)
+
+	// Once attached, the atlas is released by common font cleanup.
+	_, allocation_error = append(&font.atlases, {texture = texture})
+	if allocation_error != nil {
+		sdl.DestroyTexture(texture)
+		font_release(font)
+
+		reason, _ := fmt.enum_value_to_string(allocation_error)
+		sdl.SetError("Could not allocate memory for the bitmap font atlas (%.*s)", c.int(len(reason)), raw_data(reason))
+		return nil
+	}
+
+	// UTF-8 byte offsets do not select cells. Each decoded codepoint consumes one cell.
+	cell_index := 0
+	for codepoint in glyphs {
+		_, entry, _, allocation_error := map_entry(&font.glyphs, codepoint)
+		if allocation_error != nil {
+			font_release(font)
+
+			reason, _ := fmt.enum_value_to_string(allocation_error)
+			sdl.SetError("Could not allocate memory for bitmap glyphs (%.*s)", c.int(len(reason)), raw_data(reason))
+			return nil
+		}
+		entry^ = {
+			max_x   = cell_size.x,
+			max_y   = cell_size.y,
+			advance = cell_size.x,
+			texture = texture,
+			src     = {i32(cell_index % columns) * cell_size.x, i32(cell_index / columns) * cell_size.y, cell_size.x, cell_size.y},
+		}
+		cell_index += 1
+	}
+
+	// Copy the replacement before inserting: map growth can move existing entries.
+	missing_glyph, has_question_mark := font.glyphs['?']
+	if !has_question_mark {
+		missing_glyph.advance = cell_size.x
+	}
+	for codepoint in ([3]rune{MISSING_GLYPH_KEY, ' ', '\t'}) {
+		_, entry, inserted, allocation_error := map_entry(&font.glyphs, codepoint)
+		if allocation_error != nil {
+			font_release(font)
+
+			reason, _ := fmt.enum_value_to_string(allocation_error)
+			sdl.SetError("Could not allocate memory for bitmap glyphs (%.*s)", c.int(len(reason)), raw_data(reason))
+			return nil
+		}
+		if !inserted {
+			continue
+		}
+
+		// Unmapped whitespace stays invisible, even when a visible replacement exists.
+		switch codepoint {
+		case MISSING_GLYPH_KEY:
+			entry^ = missing_glyph
+		case ' ':
+			entry.advance = cell_size.x
+		case '\t':
+			entry.advance = 4 * cell_size.x
+		}
+	}
+
+	_ = sdl.SetTextureScaleMode(texture, .NEAREST)
+	_, allocation_error = append(&Text.fonts, font)
+	if allocation_error != nil {
+		font_release(font)
+
+		reason, _ := fmt.enum_value_to_string(allocation_error)
+		sdl.SetError("Could not allocate memory to track loaded fonts (%.*s)", c.int(len(reason)), raw_data(reason))
+		return nil
+	}
+	return font
+}
+
 // Resize native fonts and discard glyphs acquired at the previous display scale.
 @(private)
 resize_fonts_for_dpi :: proc(scale: f32) {
 	for font in Text.fonts {
+		if font.handle == nil {
+			continue
+		}
 		if !ttf.SetFontSize(font.handle, font.size * scale) {
 			report_error("could not resize font (size %g, display scale %g): %s", font.size, scale, sdl.GetError())
 			os.exit(1)
@@ -153,13 +275,17 @@ resize_fonts_for_dpi :: proc(scale: f32) {
 // Glyph metrics --------------------------------------------------------------------------------
 
 // Get cached metrics or acquire them, using one missing-glyph record for unavailable codepoints.
-// A missing tab gets its own invisible four-space advance. Returns nil after reporting acquisition failure.
+// Bitmap glyphs are prepared at loading; native glyphs are acquired lazily.
+// Returns nil after reporting acquisition failure.
 // Consume the returned map-entry pointer before inserting another glyph into this font's map.
 @(private)
 get_or_create_glyph :: proc(font: ^Font, codepoint: rune) -> ^CachedGlyph {
 	glyph, found := &font.glyphs[codepoint]
 	if found {
 		return glyph
+	}
+	if font.handle == nil {
+		return &font.glyphs[MISSING_GLYPH_KEY]
 	}
 
 	cache_key := codepoint
@@ -294,16 +420,17 @@ upload_glyph :: proc(font: ^Font, codepoint: rune, glyph: ^CachedGlyph) -> bool 
 
 // Character spacing -----------------------------------------------------------------------------
 
-// Return the adjustment in font pixels before the current character: kerning plus additional spacing.
-// The first character has no gap; tab boundaries use only the additional spacing.
+// Return kerning plus additional spacing in font pixels before the current character.
+// The first character has no gap; bitmap fonts and tab boundaries use only additional spacing.
 @(private)
 glyph_gap :: proc(font: ^Font, previous, current: rune) -> f32 {
 	if previous == 0 {
 		return 0
 	}
 
-	letter_spacing := Text.letter_spacing * Window.dpi_scale
-	if previous == '\t' || current == '\t' {
+	raster_scale := Window.dpi_scale if font.handle != nil else 1
+	letter_spacing := Text.letter_spacing * raster_scale
+	if font.handle == nil || previous == '\t' || current == '\t' {
 		return letter_spacing
 	}
 
@@ -353,6 +480,7 @@ find_text_line :: proc(font: ^Font, text: string, start_offset: int, wrap_width:
 
 	// Keep the line end before a separator run and restart the next line after that run.
 	// end_offset advances only for content, including invisible or zero-advance glyphs.
+	raster_scale := Window.dpi_scale if font.handle != nil else 1
 	pen_x: f32
 	offset := start_offset
 	wrap_restart_offset := -1
@@ -383,7 +511,7 @@ find_text_line :: proc(font: ^Font, text: string, start_offset: int, wrap_width:
 		// Move the unfinished word to the next line, or split it when no separator is available.
 		// The first content glyph is accepted even if it exceeds the width.
 		// Compare in drawing units so measured widths remain exact fits.
-		if !separator && next_pen_x / Window.dpi_scale > wrap_width && end_offset > start_offset {
+		if !separator && next_pen_x / raster_scale > wrap_width && end_offset > start_offset {
 			if wrap_restart_offset >= 0 {
 				return wrap_end_offset, wrap_restart_offset, wrap_line_width, true
 			}
@@ -422,6 +550,15 @@ measure_text_block :: proc(font: ^Font, text: string, wrap_width: f32) -> [2]f32
 		return {wrap_width, 0}
 	}
 
+	raster_scale := Window.dpi_scale if font.handle != nil else 1
+	font_height := f32(font.cell_size.y)
+	line_step := f32(font.cell_size.y)
+	if font.handle != nil {
+		font_height = f32(ttf.GetFontHeight(font.handle))
+		line_step = f32(ttf.GetFontLineSkip(font.handle))
+	}
+	line_step += Text.line_spacing * raster_scale
+
 	block_width: f32
 	offset := 0
 	line_count := 0
@@ -441,12 +578,11 @@ measure_text_block :: proc(font: ^Font, text: string, wrap_width: f32) -> [2]f32
 		offset = next_offset
 	}
 
-	line_step := f32(ttf.GetFontLineSkip(font.handle)) + Text.line_spacing * Window.dpi_scale
-	height := (f32(ttf.GetFontHeight(font.handle)) + f32(line_count - 1) * line_step) / Window.dpi_scale
+	height := (font_height + f32(line_count - 1) * line_step) / raster_scale
 	if wrap_width != 0 {
 		return {wrap_width, height}
 	}
-	return {block_width / Window.dpi_scale, height}
+	return {block_width / raster_scale, height}
 }
 
 
@@ -464,10 +600,22 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 	}
 
 	font := Text.font
-	ascent := f32(ttf.GetFontAscent(font.handle))
-	line_step := f32(ttf.GetFontLineSkip(font.handle)) + Text.line_spacing * Window.dpi_scale
+
+	// Native font pixels reflect rasterization density; authored bitmap pixels are drawing units.
+	raster_scale := Window.dpi_scale if font.handle != nil else 1
+	font_height := f32(font.cell_size.y)
+	ascent := f32(font.cell_size.y)
+	line_step := f32(font.cell_size.y)
+	if font.handle != nil {
+		font_height = f32(ttf.GetFontHeight(font.handle))
+		ascent = f32(ttf.GetFontAscent(font.handle))
+		line_step = f32(ttf.GetFontLineSkip(font.handle))
+	}
+	line_step += Text.line_spacing * raster_scale
+	padding: i32 = 1 if font.handle != nil else 0
+
 	alignment_factor := f32(Text.alignment) * 0.5
-	block_width := wrap_width * Window.dpi_scale
+	block_width := wrap_width * raster_scale
 	pixel_snapping := Gfx.pixel_snapping || Text.pixel_snapping
 
 	offset := 0
@@ -501,17 +649,17 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 				}
 			}
 
-			// Native bearings place the image relative to the pen and this line's baseline.
-			// Include the transparent atlas border so filtering does not cut off the softened edges.
+			// Bearings place the image relative to the pen and baseline.
+			// Native glyphs include their filtering gutter; authored cells keep exact bounds.
 			if glyph.texture != nil {
-				x := glyph_x + f32(glyph.min_x) - 1
-				y := baseline - f32(glyph.max_y) - 1
-				w := f32(glyph.src.w + 2)
-				h := f32(glyph.src.h + 2)
-				u0 := f32(glyph.src.x - 1) / f32(glyph.texture.w)
-				v0 := f32(glyph.src.y - 1) / f32(glyph.texture.h)
-				u1 := f32(glyph.src.x + glyph.src.w + 1) / f32(glyph.texture.w)
-				v1 := f32(glyph.src.y + glyph.src.h + 1) / f32(glyph.texture.h)
+				x := glyph_x + f32(glyph.min_x - padding)
+				y := baseline - f32(glyph.max_y + padding)
+				w := f32(glyph.src.w + 2 * padding)
+				h := f32(glyph.src.h + 2 * padding)
+				u0 := f32(glyph.src.x - padding) / f32(glyph.texture.w)
+				v0 := f32(glyph.src.y - padding) / f32(glyph.texture.h)
+				u1 := f32(glyph.src.x + glyph.src.w + padding) / f32(glyph.texture.w)
+				v1 := f32(glyph.src.y + glyph.src.h + padding) / f32(glyph.texture.h)
 
 				quad := [4]sdl.Vertex{
 					{position = {x + line_pos.x, y},         color = Gfx.color, tex_coord = {u0, v0}},
@@ -556,8 +704,8 @@ draw_text_block :: proc(text: string, pos: [2]f32, wrap_width: f32, scale: [2]f3
 
 	// Lines already subtract alignment_factor * line_width. Add the block-width offset before placement.
 	// Convert font pixels to drawing units through the placement scale; pos stays in drawing units.
-	size_pixels := [2]f32{block_width, f32(ttf.GetFontHeight(font.handle)) + f32(line_count - 1) * line_step}
-	text_to_render := calculate_draw_transform(pos, size_pixels, scale / Window.dpi_scale, rotation, origin)
+	size_pixels := [2]f32{block_width, font_height + f32(line_count - 1) * line_step}
+	text_to_render := calculate_draw_transform(pos, size_pixels, scale / raster_scale, rotation, origin)
 	alignment_offset := alignment_factor * size_pixels.x
 	if pixel_snapping {
 		pixel_scale := render_pixel_scale()
@@ -670,6 +818,43 @@ load_font :: proc {
 	load_font_from_memory,
 }
 
+@(private)
+load_bitmap_font_from_file :: proc(path: string, #no_broadcast cell_size: [2]i32, glyphs: string = GLYPHS_ASCII) -> ^Font {
+	ensure(cell_size.x > 0 && cell_size.y > 0, "ngdk.load_bitmap_font: cell dimensions must be positive.")
+
+	texture := load_texture(path)
+	if texture == nil {
+		return nil
+	}
+	font := create_bitmap_font(texture, cell_size, glyphs)
+	if font == nil {
+		report_error("could not load bitmap font '%s' with %dx%d cells: %s", path, cell_size.x, cell_size.y, sdl.GetError())
+	}
+	return font
+}
+
+@(private)
+load_bitmap_font_from_memory :: proc(data: []u8, #no_broadcast cell_size: [2]i32, glyphs: string = GLYPHS_ASCII) -> ^Font {
+	ensure(cell_size.x > 0 && cell_size.y > 0, "ngdk.load_bitmap_font: cell dimensions must be positive.")
+
+	texture := load_texture(data)
+	if texture == nil {
+		return nil
+	}
+	font := create_bitmap_font(texture, cell_size, glyphs)
+	if font == nil {
+		report_error("could not load bitmap font from %d bytes with %dx%d cells: %s", len(data), cell_size.x, cell_size.y, sdl.GetError())
+	}
+	return font
+}
+
+// Load a fixed-cell font image with characters mapped left to right, then top to bottom.
+// Accepts an image file or encoded image bytes; returns nil on failure.
+load_bitmap_font :: proc {
+	load_bitmap_font_from_file,
+	load_bitmap_font_from_memory,
+}
+
 // Release a font and its cached glyphs.
 // If selected, restore the built-in font.
 destroy_font :: proc(font: ^Font) {
@@ -734,6 +919,7 @@ measure_text_wrap :: proc(text: string, width: f32, font: ^Font = nil) -> [2]f32
 // Return the advance and UTF-8 byte count of the first line's prefix that fits width.
 measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_width: f32, byte_count: int) {
 	font := font if font != nil else Text.font
+	raster_scale := Window.dpi_scale if font.handle != nil else 1
 
 	fit_width_pixels: f32
 	previous: rune
@@ -756,7 +942,7 @@ measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_wi
 		}
 		next_width := fit_width_pixels + glyph_gap(font, previous, codepoint) + f32(glyph.advance)
 		// Use the same conversion as measurement when comparing the public width.
-		if next_width / Window.dpi_scale > width {
+		if next_width / raster_scale > width {
 			break
 		}
 
@@ -766,7 +952,7 @@ measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_wi
 		byte_count = offset
 	}
 
-	return fit_width_pixels / Window.dpi_scale, byte_count
+	return fit_width_pixels / raster_scale, byte_count
 }
 
 
@@ -775,30 +961,46 @@ measure_text_fit :: proc(text: string, width: f32, font: ^Font = nil) -> (fit_wi
 // Return the font's height in drawing units.
 font_height :: proc(font: ^Font = nil) -> f32 {
 	font := font if font != nil else Text.font
+	if font.handle == nil {
+		return f32(font.cell_size.y)
+	}
 	return f32(ttf.GetFontHeight(font.handle)) / Window.dpi_scale
 }
 
 // Return the distance above the baseline in drawing units.
 font_ascent :: proc(font: ^Font = nil) -> f32 {
 	font := font if font != nil else Text.font
+	if font.handle == nil {
+		return f32(font.cell_size.y)
+	}
 	return f32(ttf.GetFontAscent(font.handle)) / Window.dpi_scale
 }
 
 // Return the distance below the baseline in drawing units, normally negative.
 font_descent :: proc(font: ^Font = nil) -> f32 {
 	font := font if font != nil else Text.font
+	if font.handle == nil {
+		return 0
+	}
 	return f32(ttf.GetFontDescent(font.handle)) / Window.dpi_scale
 }
 
 // Return the font's normal distance between text baselines in drawing units.
 font_line_skip :: proc(font: ^Font = nil) -> f32 {
 	font := font if font != nil else Text.font
+	if font.handle == nil {
+		return f32(font.cell_size.y)
+	}
 	return f32(ttf.GetFontLineSkip(font.handle)) / Window.dpi_scale
 }
 
 // Return whether the font contains codepoint.
 font_has_glyph :: proc(codepoint: rune, font: ^Font = nil) -> bool {
 	font := font if font != nil else Text.font
+	if font.handle == nil {
+		glyph, found := font.glyphs[codepoint]
+		return found && glyph.texture != nil
+	}
 	return ttf.FontHasGlyph(font.handle, u32(codepoint))
 }
 
@@ -806,6 +1008,10 @@ font_has_glyph :: proc(codepoint: rune, font: ^Font = nil) -> bool {
 // Bounds are relative to the baseline, with Y increasing upward.
 glyph_metrics :: proc(codepoint: rune, font: ^Font = nil) -> (min_x: f32, max_x: f32, min_y: f32, max_y: f32, advance: f32) {
 	font := font if font != nil else Text.font
+	if font.handle == nil {
+		glyph := get_or_create_glyph(font, codepoint)
+		return f32(glyph.min_x), f32(glyph.max_x), f32(glyph.min_y), f32(glyph.max_y), f32(glyph.advance)
+	}
 	native_min_x, native_max_x: c.int
 	native_min_y, native_max_y: c.int
 	native_advance: c.int

@@ -1,8 +1,8 @@
 # Font cache exploration
 
-Research notes extracted from the [Milestone 2 proposal](MILESTONE_2_GRAPHICS_RESOURCES.md) and its discussions. Explore these after the graphics/resource milestone. No cache optimization has been selected for implementation.
+Open research notes on SDL_ttf glyph caching. No cache optimization has been selected for implementation.
 
-The milestone's retained allocator and owned source bytes/streams concern resource lifetime. They do not depend on choosing a new glyph cache, packer or layout algorithm.
+The retained allocator and owned source bytes/streams concern resource lifetime. They do not depend on choosing a new glyph cache, packer or layout algorithm.
 
 ## Current implementation
 

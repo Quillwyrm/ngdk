@@ -16,7 +16,7 @@ Nimble Game Dev Kit (NGDK) is a single Odin package for native 2D game and tool 
 ## Graphics
 
 - [graphics](graphics.md) - Drawing state, pixel snapping, transforms, coordinate conversion, textures, rectangles, render targets, clipping, clearing, and presentation.
-- [text](text.md) - Fonts, text drawing, wrapping, measurement, and glyph queries.
+- [text](text.md) - Native and bitmap fonts, glyph mappings, text drawing, wrapping, measurement, and glyph queries.
 
 ## Conventions
 
