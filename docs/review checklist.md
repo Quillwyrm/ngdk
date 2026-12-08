@@ -12,3 +12,5 @@ i want a harsh audit of this codebase against my prior art like obel, orpg, newt
 - dynamic arrays that could be better served fixed
 - things that are not minimal accidental complexity
 - any other smell you know i care about.
+
+A known failure path does not establish a requirement to compensate for it. Identify the circumstance, consequence and benefit before adding ownership or recovery responsibilities.

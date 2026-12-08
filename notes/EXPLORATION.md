@@ -4,8 +4,7 @@ Open research topics, not implementation commitments. The [implementation overvi
 
 ## Rendering and display
 
-- [HiDPI support](hidpi-notes.md): coordinate policy and glyph rasterization at different display scales remain unresolved.
-- Decide whether configuring the built-in font's filter matters. The current runtime has a TODO beside its creation.
+Decide whether configuring the built-in font's filter after initialization warrants an operation. It currently keeps the filter selected during initialization.
 
 ## Input and event processing
 

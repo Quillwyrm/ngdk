@@ -1,6 +1,6 @@
 # Allocation failures and native resource ownership
 
-**Status:** proposal. Implementation is not part of writing this document.
+**Status:** implemented in the source, error policy, review checklist and API reference.
 
 Based on [theatre.pdf](C:/Users/theja/Desktop/theatre.pdf), the subsequent discussion, and the current source. Follow [AGENTS.md](../../AGENTS.md), the [review checklist](../../docs/review%20checklist.md) and the [error conventions](../../docs/error%20conventions.md).
 

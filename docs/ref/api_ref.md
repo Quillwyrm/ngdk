@@ -32,6 +32,6 @@ The application owns its main loop, simulation and drawing order. Call `update` 
 
 ## Errors
 
-Failures are reported to stderr. Essential initialization failures exit with status 1. Resource loaders return `nil` on failure; other failure results and programming errors are described alongside their procedures.
+Failures are reported to stderr. Essential initialization failures and failed internal Odin allocations exit with status 1. Ordinary resource-loading failures return `nil`; other failure results and programming errors are described alongside their procedures.
 
 Use [`get_error`](runtime.md#get_error) immediately after an operation returns a failure value to read the reason. It borrows SDL's error storage; later calls may change it. A nonempty message alone does not indicate failure.

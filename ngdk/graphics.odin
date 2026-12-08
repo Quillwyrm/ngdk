@@ -206,7 +206,7 @@ load_texture_from_file :: proc(path: string) -> ^Texture {
 	path_c, allocation_error := strings.clone_to_cstring(path, Runtime.allocator)
 	if allocation_error != nil {
 		report_error("could not load texture '%s': could not allocate memory for its path (%v)", path, allocation_error)
-		return nil
+		os.exit(1)
 	}
 	defer delete(path_c, Runtime.allocator)
 
@@ -471,5 +471,7 @@ render_clear :: proc(color: Color) {
 
 // Display the rendered frame in the window.
 render_present :: proc() {
-	_ = sdl.RenderPresent(SDL_Renderer)
+	if !sdl.RenderPresent(SDL_Renderer) {
+		report_error("could not present frame: %s", sdl.GetError())
+	}
 }

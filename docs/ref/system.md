@@ -32,6 +32,8 @@ clipboard_get_text(allocator: mem.Allocator = context.allocator) -> string
 
 Returns a copy of the clipboard text, or an empty string if no text could be retrieved.
 
+A failed copy allocation reports a diagnostic and returns an empty string.
+
 #### Ownership
 
 The caller owns the string. Release it with the allocator passed to this procedure.

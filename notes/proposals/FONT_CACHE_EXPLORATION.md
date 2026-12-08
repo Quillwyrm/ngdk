@@ -2,7 +2,7 @@
 
 Open research notes on SDL_ttf glyph caching. No cache optimization has been selected for implementation.
 
-The retained allocator and owned source bytes/streams concern resource lifetime. They do not depend on choosing a new glyph cache, packer or layout algorithm.
+The retained allocator and owned source bytes concern resource lifetime. They do not depend on choosing a new glyph cache, packer or layout algorithm.
 
 ## Current implementation
 

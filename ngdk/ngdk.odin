@@ -264,12 +264,8 @@ init :: proc(title: string, #no_broadcast window_size: [2]i32, window_flags: sdl
 		report_error("could not open built-in font: %s", sdl.GetError())
 		os.exit(1)
 	}
-	// TODO: decide if i care about setting default font filter
-	Text.default_font = font_create(font_handle, 16)
-	if Text.default_font == nil {
-		report_error("could not prepare built-in font: %s", sdl.GetError())
-		os.exit(1)
-	}
+
+	Text.default_font = create_native_font(font_handle, 16)
 	Text.font = Text.default_font
 }
 

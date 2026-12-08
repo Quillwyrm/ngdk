@@ -236,10 +236,6 @@ pad_start_rumble :: proc(low: f32, high: f32, duration: f32, pad: int = 0) {
 	}
 
 	properties := sdl.GetGamepadProperties(handle)
-	if properties == 0 {
-		report_error("could not read rumble support for gamepad slot %d: %s", pad, sdl.GetError())
-		return
-	}
 	if !sdl.GetBooleanProperty(properties, sdl.PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false) {
 		return
 	}

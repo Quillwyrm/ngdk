@@ -69,7 +69,7 @@ Creates the window and renderer and initializes input, drawing and text. `window
 
 The initial size request follows the window system's constraints. Read [`window_size`](window.md#window_size) for actual dimensions. Use [`set_auto_dpi`](window.md#set_auto_dpi) to select physical-pixel window coordinates after initialization.
 
-The allocator defaults to the caller's `context.allocator` and is retained for internal Odin allocations and cleanup. Keep it and its backing storage usable until shutdown. Later calls can use a different context allocator. SDL resources still use native allocation.
+The allocator defaults to the caller's `context.allocator` and is retained for internal Odin allocations and cleanup. Keep it and its backing storage usable until shutdown. Later calls can use a different context allocator. Failed internal Odin allocations report and exit with status 1. SDL resources still use native allocation.
 
 #### Error Cases
 
@@ -137,7 +137,7 @@ Enables or disables synchronization of presentation with the display refresh rat
 set_default_texture_filter(mode: sdl.ScaleMode)
 ```
 
-Sets filtering for subsequently created textures. Existing textures keep their filter. Fonts keep the filter selected when they are loaded.
+Sets filtering for subsequently created textures and native fonts. Existing resources, including the built-in font, keep their filter. Bitmap fonts start with nearest filtering.
 
 | Mode | Filtering |
 |---|---|

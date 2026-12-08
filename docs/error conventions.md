@@ -15,6 +15,7 @@ The failure policy of an operation is determined by its semantics, not by the re
 | Condition | Behaviour |
 |---|---|
 | Essential initialization fails | Report and exit with status 1. |
+| A checked NGDK-owned Odin allocation fails | Report and exit with status 1. |
 | Programming error or broken invariant | Enforce an earned check with `ensure`, or `panic` when already detected. |
 | Resource acquisition fails | Report and return a documented empty value. |
 | A supported empty resource is consumed | No-op, without repeating the diagnostic. |
@@ -27,6 +28,16 @@ An empty value is only valid where the operation explicitly defines its meaning.
 Name the intended caller decision before adding a public success flag. Resource acquisition supplies a usable resource or an empty value the caller can act on. Ordinary commands such as texture uploads and text-input activation report failures without a public success result. A possible failure or hypothetical retry is insufficient reason to expose a boolean.
 
 Private status results serve the library's own control flow. Returning failure to stop layout or drawing before using unavailable glyph data is a concrete use; it does not require a public failure result.
+
+## Allocation failures
+
+Failed internal Odin allocations are terminal, including temporary C strings, retained source bytes, font records, container growth and reusable buffers. This rule takes precedence over the ordinary resource-load or command result at those allocation sites. The same failure rule applies when a custom allocator is supplied.
+
+Keep necessary allocation checks: Odin operations such as `append` can fail without stopping execution. Report the actual allocator error locally and exit. Do not roll back partial construction, release acquired resources or propagate a recoverable failure before termination.
+
+Caller-owned outputs follow their documented contracts. `clipboard_get_text(allocator)` reports a failed copy allocation and returns an empty string; its result belongs to the caller.
+
+Native failures keep their existing operation-specific behavior, even when caused by native memory exhaustion. Do not parse SDL error strings to classify native allocation failures.
 
 ## Diagnostics
 
@@ -50,9 +61,11 @@ When SDL reports failure, pass its reason from `sdl.GetError()` immediately. The
 
 Report a failure once, at the point where sufficient context is available.
 
-Private routines may set an unprefixed cause through `sdl.SetError` without printing when their caller supplies the useful context. For example, `font_create` supplies a cause; its caller reports the path or byte count and font size. Do not report at both levels or wrap an already-published diagnostic again.
+Private routines may set an unprefixed cause through `sdl.SetError` without printing when their caller supplies the useful context. For example, `create_bitmap_font` supplies the cause for a mapping that exceeds image capacity; its caller reports the path or byte count and cell dimensions. Do not report at both levels or wrap an already-published diagnostic again.
 
 The reporter formats borrowed native reasons into independent storage before replacing SDL's error buffer. Use a fixed native format string when publishing. Its temporary C string is allocated and released through Odin's standard heap allocator, independently of the caller's allocator and NGDK's resource allocator. SDL owns the retained copy. `SetError` returns false by convention; its result is not a publication-success flag.
+
+Diagnostic formatting may itself fail during heap exhaustion. Accept that limitation without emergency buffers or secondary reporting paths.
 
 The stored message has no added trailing newline. Printing adds the output newline.
 
@@ -75,6 +88,8 @@ These lifetime and retrieval rules follow [SDL_GetError](https://wiki.libsdl.org
 Inspect the native operation's actual contract and failure conditions.
 
 Check results when failure is possible under valid usage and handling that failure is necessary to uphold the library's contract.
+
+A known failure path does not establish a requirement to compensate for it. Identify the circumstance, consequence and benefit before adding ownership or recovery responsibilities.
 
 Do not mechanically check every native return value. Trust established preconditions and existing runtime checks. Do not duplicate native validation without a reason.
 

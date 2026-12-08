@@ -189,9 +189,9 @@ Multiplies the current coordinate scale by `factors`. A scalar applies uniform s
 
 ## Coordinate Conversion
 
-These conversions include both the current transform and SDL's drawing-to-window mapping. Window coordinates match [`window_size`](window.md#window_size) and [`mouse_position`](input.md#mouse_position): DPI-independent units by default, or physical pixels when automatic DPI handling is disabled.
+These conversions include the current transform and the window's SDL viewport, render scale and logical presentation. Window coordinates match [`window_size`](window.md#window_size) and [`mouse_position`](input.md#mouse_position): DPI-independent units by default, or physical pixels when automatic DPI handling is disabled.
 
-They do not account for where a render-target texture is later drawn in the window.
+Selecting a texture target does not change this window mapping. The conversions do not account for where that texture is later drawn in the window.
 
 ### local_to_window
 
@@ -418,3 +418,5 @@ render_present()
 ```
 
 Presents the rendered frame in the window. Restore the window target first with `set_render_target(nil)`. Call after drawing the frame; this is separate from `update`.
+
+Failure reports a diagnostic and returns.

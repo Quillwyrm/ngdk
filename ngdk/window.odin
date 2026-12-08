@@ -243,7 +243,7 @@ set_window_title :: proc(title: string) {
 	title_c, allocation_error := strings.clone_to_cstring(title, Runtime.allocator)
 	if allocation_error != nil {
 		report_error("could not allocate memory for the window title (%v)", allocation_error)
-		return
+		os.exit(1)
 	}
 	defer delete(title_c, Runtime.allocator)
 
@@ -255,7 +255,7 @@ set_window_icon :: proc(path: string) {
 	path_c, allocation_error := strings.clone_to_cstring(path, Runtime.allocator)
 	if allocation_error != nil {
 		report_error("could not load window icon '%s': could not allocate memory for its path (%v)", path, allocation_error)
-		return
+		os.exit(1)
 	}
 	defer delete(path_c, Runtime.allocator)
 

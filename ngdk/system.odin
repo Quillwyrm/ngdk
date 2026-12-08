@@ -1,5 +1,6 @@
 package ngdk
 
+import "core:os"
 import "core:strings"
 import sdl "vendor:sdl3"
 
@@ -34,7 +35,7 @@ clipboard_set_text :: proc(text: string) {
 	text_c, allocation_error := strings.clone_to_cstring(text, Runtime.allocator)
 	if allocation_error != nil {
 		report_error("could not set clipboard text: could not allocate memory (%v)", allocation_error)
-		return
+		os.exit(1)
 	}
 	defer delete(text_c, Runtime.allocator)
 
@@ -51,7 +52,7 @@ open_url :: proc(url: string) {
 	url_c, allocation_error := strings.clone_to_cstring(url, Runtime.allocator)
 	if allocation_error != nil {
 		report_error("could not open URL '%s': could not allocate memory for its text (%v)", url, allocation_error)
-		return
+		os.exit(1)
 	}
 	defer delete(url_c, Runtime.allocator)
 
