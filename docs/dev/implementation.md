@@ -28,6 +28,8 @@ Transform scopes inherit the current matrix and restore their parent on exit. Tr
 
 Render-target selection preserves the drawing state. Clipping scopes save the native clip rectangle and enabled state, intersect nested rectangles, and restore the previous clip on exit. All active clipping scopes belong to one render target.
 
+`create_texture` creates RGBA32 textures with SDL's static, streaming or target access mode. Static is the default; target creation uses `.TARGET` through the same operation. Applications can lock streaming textures through SDL and write generated colours directly into the supplied memory, respecting its row pitch and initializing the complete locked region. Texture dimensions remain actual texture pixels regardless of window DPI.
+
 ## Text flow
 
 A native font owns its SDL_ttf font, cached glyph metrics and shelf-packed atlas textures. Metrics are acquired as needed; images are uploaded when accepted drawing placement needs them. A bitmap font owns an authored atlas and fixed-cell glyph records prepared at loading.

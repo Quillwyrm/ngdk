@@ -38,7 +38,6 @@ Textures, rectangles, render targets, clipping, drawing state, transforms, coord
 
 **Render Targets**
 
-* [`create_render_target`](#create_render_target)
 * [`set_render_target`](#set_render_target)
 
 **Clipping**
@@ -231,12 +230,34 @@ texture := gd.load_texture(#load("assets/player.png"))
 ### create_texture
 
 ```odin
-create_texture(size: [2]i32) -> ^Texture
+create_texture(size: [2]i32, access: sdl.TextureAccess = .STATIC) -> ^Texture
 ```
 
-Creates an `RGBA32` texture for pixel uploads, using the current default texture filter. `size` is `{width, height}` in whole pixels. Returns `nil` on failure.
+Creates an `RGBA32` texture with the selected access mode, using the current default texture filter. `size` is `{width, height}` in whole texture pixels, independently of window DPI. Returns `nil` on failure.
 
-Initial pixels are undefined. Upload the required pixels before drawing the texture. Release it with `destroy_texture`, or leave it for shutdown.
+| Access | Pixel writes |
+|---|---|
+| `.STATIC` (default) | Upload an existing RGBA buffer with `update_texture`. Cannot be locked. |
+| `.STREAMING` | Generate RGBA pixels into memory obtained through SDL locking. Also supports `update_texture`. |
+| `.TARGET` | Select with `set_render_target` and issue drawing commands. |
+
+```odin
+image := gd.create_texture({64, 64})
+layer := gd.create_texture({64, 64}, .STREAMING)
+target := gd.create_texture({640, 360}, .TARGET)
+```
+
+The access argument can also be named, for example `access = .STREAMING`. It selects capabilities at creation; it does not schedule updates. Static textures can still be updated.
+
+Initial pixels are undefined. Initialize the required pixels before sampling the texture. Release it with `destroy_texture`, or leave it for shutdown.
+
+#### Streaming writes
+
+Pass a streaming texture directly to [`sdl.LockTexture`](https://wiki.libsdl.org/SDL3/SDL_LockTexture), fill the returned memory, then call `sdl.UnlockTexture` to apply the changes. The same native texture pointer works with NGDK drawing and destruction.
+
+The lock supplies a pointer to the selected region and a row pitch in bytes. Respect that pitch and initialize every pixel in the locked region; previous contents are not guaranteed. The writable memory is borrowed until unlock. This lets an application generate colours directly without an application-owned RGBA upload buffer.
+
+SDL recommends streaming locks for frequent updates. The actual performance depends on the renderer. See [SDL's update guidance](https://wiki.libsdl.org/SDL3/SDL_UpdateTexture).
 
 ### update_texture
 
@@ -254,7 +275,7 @@ gd.update_texture(texture, pixels)
 gd.update_texture(texture, region_pixels, sdl.Rect{16, 8, 32, 16})
 ```
 
-Compatible native SDL textures are supported, including render targets. The texture must use `sdl.PixelFormat.RGBA32`. Image loading chooses its own format; use `create_texture` when you need a known RGBA32 upload destination.
+Compatible native SDL textures are supported, including streaming textures and render targets. The texture must use `sdl.PixelFormat.RGBA32`. Image loading chooses its own format; use `create_texture` when you need a known RGBA32 upload destination.
 
 A `nil` texture or a zero-area region is a no-op. Native upload failure reports a diagnostic.
 
@@ -274,15 +295,13 @@ Releases a texture. Passing `nil` has no effect. Do not use the pointer after de
 
 Render targets are native textures that can receive texture and text drawing. They use the same drawing operations and resource lifetime as other textures.
 
-### create_render_target
+Create a render target through [`create_texture`](#create_texture) with `.TARGET` access:
 
 ```odin
-create_render_target(size: [2]i32) -> ^Texture
+target := gd.create_texture({640, 360}, .TARGET)
 ```
 
-Creates an `RGBA32` render target using the current default texture filter. `size` is `{width, height}` in whole pixels. Returns `nil` on failure.
-
-Initial pixels are undefined. Select and clear the target, or draw every required pixel, before sampling it. Release it with `destroy_texture`, or leave it for shutdown.
+Initial pixels are undefined. Select and clear the target, or draw every required pixel, before sampling it.
 
 Target dimensions remain texture pixels regardless of window DPI. Use [`window_pixel_size`](window.md#window_pixel_size) when the target should match the window's full pixel resolution.
 

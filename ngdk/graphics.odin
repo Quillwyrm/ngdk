@@ -240,11 +240,12 @@ load_texture :: proc {
 	load_texture_from_memory,
 }
 
-// Create an RGBA texture for pixel uploads; returns nil on failure. Initial pixels are undefined.
-create_texture :: proc(#no_broadcast size: [2]i32) -> ^Texture {
-	texture := sdl.CreateTexture(SDL_Renderer, .RGBA32, .STATIC, size.x, size.y)
+// Create an RGBA texture with the selected access mode; returns nil on failure.
+// Initial pixels are undefined.
+create_texture :: proc(#no_broadcast size: [2]i32, access: sdl.TextureAccess = .STATIC) -> ^Texture {
+	texture := sdl.CreateTexture(SDL_Renderer, .RGBA32, access, size.x, size.y)
 	if texture == nil {
-		report_error("could not create %dx%d texture: %s", size.x, size.y, sdl.GetError())
+		report_error("could not create %dx%d %v texture: %s", size.x, size.y, access, sdl.GetError())
 	}
 	return texture
 }
@@ -286,16 +287,6 @@ destroy_texture :: proc(texture: ^Texture) {
 
 
 // Render targets -------------------------------------------------------------------------------
-
-// Create an RGBA texture that can receive drawing; returns nil on failure.
-// Initial pixels are undefined.
-create_render_target :: proc(#no_broadcast size: [2]i32) -> ^Texture {
-	texture := sdl.CreateTexture(SDL_Renderer, .RGBA32, .TARGET, size.x, size.y)
-	if texture == nil {
-		report_error("could not create %dx%d render target: %s", size.x, size.y, sdl.GetError())
-	}
-	return texture
-}
 
 // Direct subsequent drawing to texture. Pass nil to draw to the window.
 set_render_target :: proc(texture: ^Texture) {

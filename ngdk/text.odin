@@ -171,9 +171,9 @@ create_bitmap_font :: proc(texture: ^Texture, cell_size: [2]i32, glyphs: string)
 	// UTF-8 byte offsets do not select cells. Each decoded codepoint consumes one cell.
 	cell_index := 0
 	for codepoint in glyphs {
-		_, entry, _, allocation_error := map_entry(&font.glyphs, codepoint)
-		if allocation_error != nil {
-			report_error("could not allocate memory for bitmap glyphs (%v)", allocation_error)
+		_, entry, _, glyph_allocation_error := map_entry(&font.glyphs, codepoint)
+		if glyph_allocation_error != nil {
+			report_error("could not allocate memory for bitmap glyphs (%v)", glyph_allocation_error)
 			os.exit(1)
 		}
 		entry^ = {
@@ -192,9 +192,9 @@ create_bitmap_font :: proc(texture: ^Texture, cell_size: [2]i32, glyphs: string)
 		missing_glyph.advance = cell_size.x
 	}
 	for codepoint in ([3]rune{MISSING_GLYPH_KEY, ' ', '\t'}) {
-		_, entry, inserted, allocation_error := map_entry(&font.glyphs, codepoint)
-		if allocation_error != nil {
-			report_error("could not allocate memory for bitmap glyphs (%v)", allocation_error)
+		_, entry, inserted, glyph_allocation_error := map_entry(&font.glyphs, codepoint)
+		if glyph_allocation_error != nil {
+			report_error("could not allocate memory for bitmap glyphs (%v)", glyph_allocation_error)
 			os.exit(1)
 		}
 		if !inserted {

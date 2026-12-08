@@ -77,7 +77,7 @@ window_pixel_size() -> [2]i32
 Returns the actual client-area dimensions in pixels, regardless of the selected drawing target. Use it to size a full-resolution render target:
 
 ```odin
-target := gd.create_render_target(gd.window_pixel_size())
+target := gd.create_texture(gd.window_pixel_size(), .TARGET)
 ```
 
 ### window_dpi_scale
